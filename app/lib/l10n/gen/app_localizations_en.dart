@@ -10708,26 +10708,37 @@ class L10nEn extends L10n {
   String get feelHaptics => 'Haptic feedback';
 
   @override
-  String get feelHapticsHint => 'A light vibration when you tap, switch or long-press';
+  String get feelHapticsHint =>
+      'A light tap when you press or switch; done, waiting for your OK, a question and an error each have their own rhythm';
 
   @override
   String get feelStreamHaptics => 'Haptics while replying';
 
   @override
-  String get feelStreamHapticsHint => 'Light ticks as a reply comes in';
+  String get feelStreamHapticsHint =>
+      'Felt as a reply comes in: words faintly, a new paragraph a little firmer, code crisper, a tap as each tool starts and returns';
 
   @override
   String get feelSounds => 'UI sounds';
 
   @override
   String get feelSoundsHint =>
-      'Short sounds when you send, when a long reply finishes, when something waits on you, on errors and for voice. Quiet while the phone is on silent';
+      'Short sounds when you send, when a reply finishes or you stop it, when something waits for your OK, for questions, errors, switches, long presses, voice and switching modes. Quiet while the phone is on silent';
+
+  @override
+  String get feelLaunchSound => 'Launch sound';
+
+  @override
+  String get feelLaunchSoundHint => 'A short sound with the launch screen when the app opens';
 
   @override
   String get searchKwFeelHaptics => 'vibration,vibrate,haptics,taptic,touch feedback';
 
   @override
   String get searchKwFeelSounds => 'sound,sounds,sound effects,chime,audio,silent';
+
+  @override
+  String get searchKwFeelLaunchSound => 'launch sound,startup sound,splash,launch screen,chime';
 
   @override
   String get fileImageName => 'image';
@@ -12167,6 +12178,12 @@ class L10nEn extends L10n {
   String get launchBackdropBlack => 'Black';
 
   @override
+  String get launchSound => 'Play sound';
+
+  @override
+  String get launchSoundHint => 'The video\'s own sound; quiet when your phone is on silent or vibrate';
+
+  @override
   String get launchReplace => 'Replace picture or video';
 
   @override
@@ -12246,7 +12263,7 @@ class L10nEn extends L10n {
   String get iconShortcutFailed => 'Couldn’t add it. Try again later.';
 
   @override
-  String get searchKwLaunchScreen => 'splash,startup,launch animation,opening screen';
+  String get searchKwLaunchScreen => 'splash,startup,launch animation,opening screen,launch sound,launch video';
 
   @override
   String get searchKwIconShortcut => 'shortcut,custom icon,home screen picture';
@@ -22418,6 +22435,17 @@ class L10nEn extends L10n {
   String get starSettingsTitle => 'Star DSH Go on GitHub';
 
   @override
+  String get starMonthTitle => 'DSH Go is one month old⁠~';
+
+  @override
+  String get starMonthBody =>
+      'In its first month of public beta, DSH Go shipped 20+ releases and loads of new features, and it’s still free and open source. The more Stars, the more people find it — on its one-month birthday, would you give it one?';
+
+  @override
+  String get starMonthPlea =>
+      'Over 35,000 people have starred it already — yours is the one missing⁠~ Help make AI for everyone!';
+
+  @override
   String get hubStartPage => 'Start page';
 
   @override
@@ -30174,6 +30202,18 @@ class L10nEn extends L10n {
   String get wallpaperPlayHint => 'Shows the first frame when motion is reduced';
 
   @override
+  String get wallpaperPlayVideo => 'Play video';
+
+  @override
+  String get wallpaperPlayVideoHint => 'Shows the first frame when motion is reduced or in Lightweight mode';
+
+  @override
+  String get wallpaperVolume => 'Video sound';
+
+  @override
+  String get wallpaperReplaceMedia => 'Replace picture or video';
+
+  @override
   String get wallpaperReplace => 'Replace picture';
 
   @override
@@ -30184,13 +30224,23 @@ class L10nEn extends L10n {
       'Shown on home, in chats and in the drawer. Lighten applies in light mode, Dim in dark mode. PNG, JPEG, WebP or GIF, up to 15 MB.';
 
   @override
+  String get wallpaperFooterMedia =>
+      'Shown on home, in chats and in the drawer. Lighten applies in light mode, Dim in dark mode. Pictures (PNG, JPEG, WebP or GIF) up to 15 MB, MP4 videos up to 30 MB; a video loops, with its sound off unless you turn it up.';
+
+  @override
   String get wallpaperChanged => 'Wallpaper changed';
 
   @override
   String get wallpaperTooLarge => 'The picture is over 15 MB';
 
   @override
-  String get wallpaperUnsupported => 'Use a PNG, JPEG or WebP';
+  String get wallpaperOverLimit => 'The file is over 30 MB';
+
+  @override
+  String get wallpaperUnsupported => 'Use a PNG, JPEG, WebP or GIF';
+
+  @override
+  String get wallpaperUnsupportedMedia => 'Use a PNG, JPEG, WebP, GIF or MP4';
 
   @override
   String get wallpaperUnreadable => 'Couldn’t read this picture';
@@ -30228,7 +30278,7 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwWallpaper =>
-      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper';
+      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper,video wallpaper,mp4,wallpaper sound';
 
   @override
   String get webTitle => 'DSH Web';

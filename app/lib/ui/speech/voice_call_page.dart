@@ -218,7 +218,8 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     ref.listenManual(voiceSettingsProvider, (_, _) => unawaited(_call.refreshRecognizer()));
     ref.listenManual(cloudAsrProvider, (_, _) => unawaited(_call.refreshRecognizer()));
     ref.listenManual(callSettingsProvider.select((s) => s.pause), (_, pause) => _call.setPause(pause));
-    Feel.press();
+    // Felt only: the call's sounds are the microphone's own, as it opens and closes (_arrived).
+    Feel.haptic(Haptic.press);
     _enter.forward();
     unawaited(_start());
   }
@@ -336,8 +337,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     switch (phase) {
       case CallPhase.listening when _since == null:
         _since = DateTime.now();
-        Feel.tap();
-        Feel.cue(Cue.micOn);
+        Feel.moment(Haptic.micOn, Cue.micOn);
         // Anonymous usage statistics: a call got through (the microphone is on).
         ref.read(usageStatsProvider.notifier).count(UsageCount.call);
       case CallPhase.hearing:
@@ -345,8 +345,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
       case CallPhase.speaking:
         Feel.tap();
       case CallPhase.ended:
-        Feel.press();
-        Feel.cue(Cue.micOff);
+        Feel.moment(Haptic.micOff, Cue.micOff);
       default:
         break;
     }
@@ -405,7 +404,8 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
   }
 
   void _hangUp() {
-    Feel.thud();
+    // Heard as the microphone closing (_arrived).
+    Feel.haptic(Haptic.thud);
     _call.hangUp();
   }
 

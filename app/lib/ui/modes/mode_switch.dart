@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_mode_state.dart';
 import '../common/app_sheet.dart';
@@ -37,7 +38,16 @@ void openAppMode(BuildContext context, AppMode mode) {
   final container = ProviderScope.containerOf(context, listen: false);
   Navigator.of(context).popUntil((route) => route.isFirst);
   container.read(modeTabProvider.notifier).show(mode);
+  feelAppMode(mode);
 }
+
+/// 声音与触感 for arriving in [mode]: a swell over the switch's wind-up, then each mode its own
+/// beat — 工作 crisp, 伙伴小屋 a heartbeat, 酒馆 a mug set down on wood (lib/feel/feel_patterns.dart).
+void feelAppMode(AppMode mode) => switch (mode) {
+  AppMode.work => Feel.moment(Haptic.modeWork, Cue.modeWork),
+  AppMode.companion => Feel.moment(Haptic.modeCompanion, Cue.modeCompanion),
+  AppMode.tavern => Feel.moment(Haptic.modeTavern, Cue.modeTavern),
+};
 
 String appModeLabel(L10n l10n, AppMode mode) => switch (mode) {
   AppMode.work => l10n.modeWork,

@@ -143,8 +143,8 @@ class InterfacePage extends ConsumerWidget {
                 value: feel.haptics,
                 onChanged: (v) {
                   unawaited(Feel.set(feel.copyWith(haptics: v)));
-                  // The tile's own tick came while they were still off.
-                  if (v) Feel.toggle(true);
+                  // The tile's own tick came while they were still off (its sound was heard).
+                  if (v) Feel.haptic(Haptic.on);
                 },
               ),
               SettingsSwitchTile(
@@ -154,13 +154,24 @@ class InterfacePage extends ConsumerWidget {
                 onChanged: feel.haptics ? (v) => unawaited(Feel.set(feel.copyWith(streamHaptics: v))) : null,
               ),
               // HarmonyOS has no player for them yet.
-              if (sounds)
+              if (sounds) ...[
                 SettingsSwitchTile(
                   spot: Spots.feelSounds,
                   subtitle: l10n.feelSoundsHint,
                   value: feel.sounds,
-                  onChanged: (v) => unawaited(Feel.set(feel.copyWith(sounds: v))),
+                  onChanged: (v) {
+                    unawaited(Feel.set(feel.copyWith(sounds: v)));
+                    // The tile's own sound came while they were still off (heard if they are loaded).
+                    if (v) Feel.cue(Cue.on);
+                  },
                 ),
+                SettingsSwitchTile(
+                  spot: Spots.feelLaunchSound,
+                  subtitle: l10n.feelLaunchSoundHint,
+                  value: feel.sounds && feel.launchSound,
+                  onChanged: feel.sounds ? (v) => unawaited(Feel.set(feel.copyWith(launchSound: v))) : null,
+                ),
+              ],
             ],
           ),
         ),
