@@ -149,15 +149,29 @@ class DeviceAttachmentPicker implements AttachmentPicker {
 
   @override
   Future<List<DraftAttachment>> pickImages({required int limit}) async {
-    final picked = await ImagePicker().pickMultiImage(
-      maxWidth: _maxSide,
-      maxHeight: _maxSide,
-      imageQuality: _quality,
-      limit: limit,
-      // No location/EXIF access needed: skips the media-location permission.
-      requestFullMetadata: false,
-    );
-    return [for (final x in picked.take(limit)) DraftAttachment.sniff(x.name, await x.readAsBytes())];
+    try {
+      final picked = await ImagePicker().pickMultiImage(
+        maxWidth: _maxSide,
+        maxHeight: _maxSide,
+        imageQuality: _quality,
+        limit: limit,
+        // No location/EXIF access needed: skips the media-location permission.
+        requestFullMetadata: false,
+      );
+      return [for (final x in picked.take(limit)) DraftAttachment.sniff(x.name, await x.readAsBytes())];
+    } on Exception {
+      // 部分 HyperOS / MIUI 机型：系统照片选择器回传的 Intent 缺 extras，
+      // 插件在取结果时抛空引用（logcat: deliverResultsIfNeeded NPE），
+      // 表现为「没能打开附件」。退回系统文档选择器只筛图片，这台机器上可用。
+      final fallback = await FilePicker.pickFiles(type: FileType.image);
+      if (fallback.isEmpty) return const [];
+      final result = await _readAttachmentFiles(
+        fallback.map(_AttachmentFileInput.platform),
+        limit: limit,
+        heldBytes: 0,
+      );
+      return result.attachments;
+    }
   }
 
   @override
