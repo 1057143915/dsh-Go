@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dsh_client/dsh_client.dart' show ImageAttachment;
 import 'package:file_picker/file_picker.dart';
@@ -149,28 +150,74 @@ class DeviceAttachmentPicker implements AttachmentPicker {
 
   @override
   Future<List<DraftAttachment>> pickImages({required int limit}) async {
+    // Android：直接走系统文档选择器（只筛图片）。部分 HyperOS / MIUI 机型上系统照片选择器
+    // 的结果取不回（logcat: deliverResultsIfNeeded NPE），image_picker 那条路修不了；
+    // 文档选择器与「文件」同一套路径，本机已验证可用。其它平台仍用系统照片选择器。
+    if (Platform.isAndroid) {
+      final picked = await _pickImagesViaFiles(limit);
+      if (picked != null) {
+        final out = <DraftAttachment>[];
+        for (final a in picked) {
+          out.add(await _asInlineImage(a));
+        }
+        return out;
+      }
+      return const [];
+    }
     try {
       final picked = await ImagePicker().pickMultiImage(
         maxWidth: _maxSide,
         maxHeight: _maxSide,
         imageQuality: _quality,
         limit: limit,
-        // No location/EXIF access needed: skips the media-location permission.
         requestFullMetadata: false,
       );
       return [for (final x in picked.take(limit)) DraftAttachment.sniff(x.name, await x.readAsBytes())];
     } on Exception {
-      // 部分 HyperOS / MIUI 机型：系统照片选择器回传的 Intent 缺 extras，
-      // 插件在取结果时抛空引用（logcat: deliverResultsIfNeeded NPE），
-      // 表现为「没能打开附件」。退回系统文档选择器只筛图片，这台机器上可用。
-      final fallback = await FilePicker.pickFiles(type: FileType.image);
-      if (fallback.isEmpty) return const [];
-      final result = await _readAttachmentFiles(
-        fallback.map(_AttachmentFileInput.platform),
-        limit: limit,
-        heldBytes: 0,
-      );
-      return result.attachments;
+      final fallback = await _pickImagesViaFiles(limit);
+      return fallback ?? const [];
+    }
+  }
+
+  /// 文档选择器只筛图片；上一次选择器还没完全释放时（already_active）等一会再试一次。
+  /// 返回 null 表示用户取消。
+  Future<List<DraftAttachment>?> _pickImagesViaFiles(int limit) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final files = await FilePicker.pickFiles(type: FileType.image);
+        if (files.isEmpty) return null;
+        final result = await _readAttachmentFiles(
+          files.map(_AttachmentFileInput.platform),
+          limit: limit,
+          heldBytes: 0,
+        );
+        return result.attachments;
+      } on PlatformException catch (e) {
+        if (attempt == 0 && e.code.contains('already_active')) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    return null;
+  }
+
+  /// 不是内联图片格式（HEIC/HEIF 等）时，本地解码并按长边 2560 转成 PNG，仍按图片发送。
+  Future<DraftAttachment> _asInlineImage(DraftAttachment a) async {
+    if (a.isImage) return a;
+    final name = a.name.toLowerCase();
+    if (!name.endsWith('.heic') && !name.endsWith('.heif')) return a;
+    try {
+      final codec = await ui.instantiateImageCodec(a.bytes, targetWidth: _maxSide.round());
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      if (data == null) return a;
+      return DraftAttachment.sniff('${a.name}.png', data.buffer.asUint8List());
+    } catch (_) {
+      return a;
     }
   }
 
