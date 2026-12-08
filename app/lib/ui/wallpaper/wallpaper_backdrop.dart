@@ -83,6 +83,10 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
 
   ThemeData? _theme;
   ThemeData? _guarded;
+  // 文字阴影的缓存：同一份 ThemeData + 同一档才复用，避免每帧新建 ThemeData 触发整页重建（掉帧）。
+  ThemeData? _shadowBase;
+  ThemeData? _shadowed;
+  int _shadowLevel = 0;
 
   @override
   void dispose() {
@@ -226,11 +230,19 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
     }
     // 文字阴影：只在壁纸/视频真在时加，普通底色界面不受影响。
     final shadowLevel = hasBackdrop ? (ref.watch(wallpaperPoolProvider).value?.textShadow ?? 0) : 0;
-    final applied = guard ? _guarded! : theme;
+    ThemeData applied = guard ? _guarded! : theme;
+    if (shadowLevel > 0) {
+      if (!identical(applied, _shadowBase) || _shadowLevel != shadowLevel) {
+        _shadowBase = applied;
+        _shadowLevel = shadowLevel;
+        _shadowed = _withTextShadow(applied, shadowLevel);
+      }
+      applied = _shadowed!;
+    }
     // Always a Theme, so the page under it keeps its state when a wallpaper comes or goes.
     return AppBackdrop(
       picture: picture,
-      child: Theme(data: shadowLevel > 0 ? _withTextShadow(applied, shadowLevel) : applied, child: widget.child),
+      child: Theme(data: applied, child: widget.child),
     );
   }
 }

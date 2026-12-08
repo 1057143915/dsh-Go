@@ -297,9 +297,19 @@ class WallpaperRenderer {
     // stretches the picture's own last pixels where it ends.
     if (sigmaPx > 0) paint.imageFilter = ui.ImageFilter.blur(sigmaX: sigmaPx, sigmaY: sigmaPx);
     if (w.contain) {
-      // 整图显示: the whole picture, contained and centred; the page's own gradient fills the
-      // letterbox bars (it is already behind, drawn above).
-      final fit = _contain(bounds.size, Size(outW.toDouble(), outH.toDouble()));
+      // 整图显示: the whole picture, contained and centred. The letterbox bars are filled with
+      // the same picture blown up and heavily blurred (the familiar 相册 look), so the black
+      // edges become soft colour from the photo instead of a flat band.
+      final screen = Size(outW.toDouble(), outH.toDouble());
+      final fit = _contain(bounds.size, screen);
+      final fillSigma = math.max(sigmaPx, outW * 0.02);
+      final fill = Paint()
+        ..filterQuality = FilterQuality.low
+        ..imageFilter = ui.ImageFilter.blur(sigmaX: fillSigma, sigmaY: fillSigma, tileMode: TileMode.clamp);
+      final cover = _cover(bounds.size, screen).inflate(fillSigma * 2);
+      canvas.drawImageRect(source, bounds, cover, fill);
+      // 轻微压暗，避免底色抢过主体。
+      canvas.drawRect(Rect.fromLTWH(0, 0, screen.width, screen.height), Paint()..color = const Color(0x33000000));
       canvas.drawImageRect(source, bounds, fit, paint);
     } else {
       final window = w.windowIn(bounds.size, frame.size);
@@ -331,6 +341,15 @@ class WallpaperRenderer {
     } finally {
       recording.dispose();
     }
+  }
+
+  /// [picture] 等比铺满 [screen]（覆盖、居中，多余裁掉），给 contain 的模糊底用。
+  static Rect _cover(Size picture, Size screen) {
+    if (picture.isEmpty || screen.isEmpty) return Offset.zero & screen;
+    final scale = math.max(screen.width / picture.width, screen.height / picture.height);
+    final width = picture.width * scale;
+    final height = picture.height * scale;
+    return Rect.fromLTWH((screen.width - width) / 2, (screen.height - height) / 2, width, height);
   }
 
   /// [picture] 等比放进 [screen]、居中（contain）。返回它在 screen 坐标系里的落点。
