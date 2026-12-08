@@ -214,17 +214,19 @@ class CustomWallpaperController extends AsyncNotifier<CustomWallpaper?> {
       // 那一帧必掉。
       await Future<void>.delayed(const Duration(milliseconds: 120));
       if (!ref.mounted) return false;
-      var remaining = pool.direct
+      var images = pool.direct
           ? await WallpaperPool.allImages(pool.directory)
           : await WallpaperPool.images(pool.directory);
       if (pool.onlyFavorites && pool.favorites.isNotEmpty) {
-        remaining = remaining.where(pool.favorites.contains).toList();
+        images = images.where(pool.favorites.contains).toList();
       }
       final previous = await _current;
-      for (var attempt = 0; attempt < WallpaperPool.maxAttempts && remaining.isNotEmpty; attempt++) {
-        final next = WallpaperPool.pick(remaining, previous?.path);
+      // 洗牌袋：一轮里每张只出现一次，放完才重洗 —— 不会再出现「某张反复出现、某张从不出现」。
+      var queue = pool.queue;
+      for (var attempt = 0; attempt < WallpaperPool.maxAttempts && images.isNotEmpty; attempt++) {
+        final (next, rest) = WallpaperPool.next(images, queue, previous?.path);
         if (next == null) break;
-        remaining = remaining.where((path) => path != next).toList();
+        queue = rest;
         final (wallpaper, _) = pool.direct ? await _adoptDirect(next) : await _adopt(next, previous);
         if (wallpaper == null) continue; // 认不出来 / 读不出来: 换下一张再试
         // 观感全套沿用池里那套：模糊 / 提亮 / 压暗 / 压黑 / 铺满还是整图 / 文字保护。
@@ -242,7 +244,7 @@ class CustomWallpaperController extends AsyncNotifier<CustomWallpaper?> {
             dim: dim,
           ),
         );
-        await ref.read(wallpaperPoolProvider.notifier).take(next);
+        await ref.read(wallpaperPoolProvider.notifier).take(next, queue: queue);
         _lastRotate = now;
         return true;
       }
@@ -336,7 +338,8 @@ class WallpaperPoolController extends AsyncNotifier<WallpaperPool> {
   @override
   Future<WallpaperPool> build() => WallpaperPool.load();
 
-  Future<void> setDirectory(String directory) => _update((pool) => pool.copyWith(directory: directory, last: ''));
+  Future<void> setDirectory(String directory) =>
+      _update((pool) => pool.copyWith(directory: directory, last: '', queue: const <String>[]));
 
   Future<void> toggle(WallpaperPoolTrigger trigger, bool on) => _update((pool) => pool.toggled(trigger, on));
 
@@ -389,7 +392,8 @@ class WallpaperPoolController extends AsyncNotifier<WallpaperPool> {
     return pool.copyWith(favorites: next);
   });
 
-  Future<void> take(String path) => _update((pool) => pool.copyWith(last: path));
+  Future<void> take(String path, {List<String>? queue}) =>
+      _update((pool) => pool.copyWith(last: path, queue: queue));
 
   Future<void> _update(WallpaperPool Function(WallpaperPool) change) async {
     final next = change(await future);

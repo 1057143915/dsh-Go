@@ -39,6 +39,7 @@ class WallpaperPool {
     this.triggers = const <WallpaperPoolTrigger>{},
     this.seconds = defaultSeconds,
     this.last = '',
+    this.queue = const <String>[],
     this.direct = false,
     this.contain = false,
     this.darken = 0,
@@ -76,6 +77,9 @@ class WallpaperPool {
   /// 上一次挑中的原图路径。
   final String last;
 
+  /// 洗牌袋的剩余队列：这一轮还没放过的图。空 = 该重新洗一副。
+  final List<String> queue;
+
   /// 不检查：原图直接当壁纸，不拷贝、不按大小和格式拦（认不出的格式解码不出来才跳过）。
   final bool direct;
 
@@ -110,6 +114,7 @@ class WallpaperPool {
     Set<WallpaperPoolTrigger>? triggers,
     int? seconds,
     String? last,
+    List<String>? queue,
     bool? direct,
     bool? contain,
     double? darken,
@@ -126,6 +131,7 @@ class WallpaperPool {
         triggers: triggers ?? this.triggers,
         seconds: seconds ?? this.seconds,
         last: last ?? this.last,
+        queue: queue ?? this.queue,
         direct: direct ?? this.direct,
         contain: contain ?? this.contain,
         darken: darken ?? this.darken,
@@ -164,6 +170,7 @@ class WallpaperPool {
     'triggers': [for (final trigger in triggers) trigger.name],
     'seconds': seconds,
     'last': last,
+    'queue': queue,
     'direct': direct,
     'contain': contain,
     'darken': darken,
@@ -192,6 +199,9 @@ class WallpaperPool {
           : const <WallpaperPoolTrigger>{},
       seconds: seconds is int && seconds >= minSeconds && seconds <= maxSeconds ? seconds : defaultSeconds,
       last: last is String ? last : '',
+      queue: raw['queue'] is List
+          ? [for (final path in (raw['queue']! as List)) if (path is String && path.isNotEmpty) path]
+          : const <String>[],
       direct: raw['direct'] == true,
       contain: raw['contain'] == true,
       darken: _unit(raw['darken']) ?? 0,
@@ -328,6 +338,31 @@ class WallpaperPool {
   }
 
   /// 随机挑一张，避开 [current]（连着两次同一张很出戏）；只有一张时就用那一张。
+  /// 洗牌袋：一轮里每张恰好出现一次。返回（这一张, 剩下的队列）。
+  /// 队列空了就按当前目录重新洗一副（只有一张时不用避让）。
+  static (String?, List<String>) next(
+    List<String> images,
+    List<String> queue,
+    String? current, {
+    Random? random,
+  }) {
+    if (images.isEmpty) return (null, const <String>[]);
+    final known = images.toSet();
+    final pending = [for (final path in queue) if (known.contains(path)) path];
+    final rand = random ?? Random();
+    if (pending.isEmpty) {
+      final deck = [...images]..shuffle(rand);
+      if (deck.length > 1 && current != null && deck.first == current) {
+        final swap = 1 + rand.nextInt(deck.length - 1);
+        final head = deck[0];
+        deck[0] = deck[swap];
+        deck[swap] = head;
+      }
+      return (deck.first, deck.sublist(1));
+    }
+    return (pending.first, pending.sublist(1));
+  }
+
   static String? pick(List<String> images, String? current, {Random? random}) {
     if (images.isEmpty) return null;
     final choices = images.length > 1 && current != null ? images.where((path) => path != current).toList() : images;
