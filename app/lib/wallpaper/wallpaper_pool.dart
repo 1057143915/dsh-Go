@@ -47,6 +47,7 @@ class WallpaperPool {
     this.doubleTap = false,
     this.favorites = const <String>{},
     this.onlyFavorites = false,
+    this.textShadow = 0,
     this.blur,
     this.lighten,
     this.dim,
@@ -60,7 +61,7 @@ class WallpaperPool {
   static const defaultSeconds = 30;
 
   /// 一次最多认这么多张：几万张图的文件夹不整个读进来。
-  static const maxImages = 2000;
+  static const maxImages = 5000;
 
   /// 挑中的图读不出来（太大、坏了）时，最多再试几张。
   static const maxAttempts = 5;
@@ -101,6 +102,9 @@ class WallpaperPool {
   /// 只轮换收藏的那几张。
   final bool onlyFavorites;
 
+  /// 文字阴影：0 关 / 1 轻 / 2 强。壁纸在时给文字加一点阴影，深色照片上更清楚。
+  final int textShadow;
+
   /// 观感：模糊、浅色提亮、深色压暗。null 表示还没调过（用 App 默认值）。
   /// 存在池里，所以换下一张时沿用同一套 —— 不会每换一张就回到默认。
   final double? blur;
@@ -122,6 +126,7 @@ class WallpaperPool {
     bool? doubleTap,
     Set<String>? favorites,
     bool? onlyFavorites,
+    int? textShadow,
     double? blur,
     double? lighten,
     double? dim,
@@ -139,6 +144,7 @@ class WallpaperPool {
         doubleTap: doubleTap ?? this.doubleTap,
         favorites: favorites ?? this.favorites,
         onlyFavorites: onlyFavorites ?? this.onlyFavorites,
+        textShadow: (textShadow ?? this.textShadow).clamp(0, 2),
         blur: blur ?? this.blur,
         lighten: lighten ?? this.lighten,
         dim: dim ?? this.dim,
@@ -178,6 +184,7 @@ class WallpaperPool {
     'doubleTap': doubleTap,
     'favorites': favorites.toList(),
     'onlyFavorites': onlyFavorites,
+    'textShadow': textShadow,
     'blur': ?blur,
     'lighten': ?lighten,
     'dim': ?dim,
@@ -213,6 +220,7 @@ class WallpaperPool {
             }
           : const <String>{},
       onlyFavorites: raw['onlyFavorites'] == true,
+      textShadow: raw['textShadow'] is int ? (raw['textShadow']! as int).clamp(0, 2) : 0,
       // 旧数据里没有 guard：direct（直接用原图）那档本来是「不盖纱」，所以升级后仍旧 off，
       // 不要因为多了这个字段就把纱盖回去。
       guard: switch (raw['guard']) {

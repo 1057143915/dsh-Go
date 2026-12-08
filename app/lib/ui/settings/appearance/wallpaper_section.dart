@@ -314,6 +314,19 @@ class _WallpaperSectionState extends ConsumerState<WallpaperSection> {
                 selected: stored?.guard ?? WallpaperGuard.auto,
                 onChanged: (v) => unawaited(notifier.setGuard(v)),
               ),
+              // 文字阴影：深色照片上给文字加一层阴影，比只调颜色更立得住。
+              SettingsSegmentTile<int>(
+                key: const ValueKey('wallpaper-text-shadow'),
+                title: l10n.wallpaperTextShadow,
+                subtitle: l10n.wallpaperTextShadowHint,
+                segments: [
+                  PillSegment(0, l10n.wallpaperTextShadowOff),
+                  PillSegment(1, l10n.wallpaperTextShadowLight),
+                  PillSegment(2, l10n.wallpaperTextShadowStrong),
+                ],
+                selected: (pool.textShadow).clamp(0, 2),
+                onChanged: (v) => unawaited(ref.read(wallpaperPoolProvider.notifier).setTextShadow(v)),
+              ),
               if (stored != null && (stored.video || onDevice.playable(stored)))
                 SettingsSwitchTile(
                   key: const ValueKey('wallpaper-play'),

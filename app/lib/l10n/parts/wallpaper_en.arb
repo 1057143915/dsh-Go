@@ -64,5 +64,10 @@
   "wallpaperOnlyFavorites": "Only favorites",
   "wallpaperOnlyFavoritesHint": "Off: random from the whole folder",
   "wallpaperFavorite": "Favorite this one",
-  "wallpaperFavoriteHint": "With only-favorites on, these are the pool"
+  "wallpaperFavoriteHint": "With only-favorites on, these are the pool",
+  "wallpaperTextShadow": "Text shadow",
+  "wallpaperTextShadowHint": "Adds a shadow under text while a wallpaper is showing",
+  "wallpaperTextShadowOff": "Off",
+  "wallpaperTextShadowLight": "Light",
+  "wallpaperTextShadowStrong": "Strong"
 }

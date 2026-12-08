@@ -383,6 +383,10 @@ class WallpaperPoolController extends AsyncNotifier<WallpaperPool> {
 
   Future<void> setDoubleTap(bool on) => _update((pool) => pool.copyWith(doubleTap: on));
 
+  /// 文字阴影：0 关 / 1 轻 / 2 强。
+  Future<void> setTextShadow(int level) =>
+      _update((pool) => pool.copyWith(textShadow: level.clamp(0, 2)));
+
   Future<void> setOnlyFavorites(bool on) => _update((pool) => pool.copyWith(onlyFavorites: on));
 
   /// 收藏 / 取消收藏当前这张。

@@ -224,10 +224,44 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
       _theme = theme;
       _guarded = frame.look.guardTheme(theme);
     }
+    // 文字阴影：只在壁纸/视频真在时加，普通底色界面不受影响。
+    final shadowLevel = hasBackdrop ? (ref.watch(wallpaperPoolProvider).value?.textShadow ?? 0) : 0;
+    final applied = guard ? _guarded! : theme;
     // Always a Theme, so the page under it keeps its state when a wallpaper comes or goes.
     return AppBackdrop(
       picture: picture,
-      child: Theme(data: guard ? _guarded! : theme, child: widget.child),
+      child: Theme(data: shadowLevel > 0 ? _withTextShadow(applied, shadowLevel) : applied, child: widget.child),
     );
   }
+}
+
+/// 给文字加阴影（壁纸在、且用户开了“文字阴影”时）：深色照片上文字边缘更立得住。
+ThemeData _withTextShadow(ThemeData theme, int level) {
+  if (level <= 0) return theme;
+  final dark = theme.brightness == Brightness.dark;
+  final color = dark ? const Color(0xCC000000) : const Color(0x99000000);
+  final shadows = <Shadow>[
+    Shadow(blurRadius: level >= 2 ? 6 : 3, color: color, offset: const Offset(0, 1)),
+  ];
+  TextStyle? s(TextStyle? base) => base?.copyWith(shadows: shadows);
+  final t = theme.textTheme;
+  return theme.copyWith(
+    textTheme: t.copyWith(
+      displayLarge: s(t.displayLarge),
+      displayMedium: s(t.displayMedium),
+      displaySmall: s(t.displaySmall),
+      headlineLarge: s(t.headlineLarge),
+      headlineMedium: s(t.headlineMedium),
+      headlineSmall: s(t.headlineSmall),
+      titleLarge: s(t.titleLarge),
+      titleMedium: s(t.titleMedium),
+      titleSmall: s(t.titleSmall),
+      bodyLarge: s(t.bodyLarge),
+      bodyMedium: s(t.bodyMedium),
+      bodySmall: s(t.bodySmall),
+      labelLarge: s(t.labelLarge),
+      labelMedium: s(t.labelMedium),
+      labelSmall: s(t.labelSmall),
+    ),
+  );
 }

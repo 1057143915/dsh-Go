@@ -64,5 +64,10 @@
   "wallpaperOnlyFavorites": "只轮换收藏",
   "wallpaperOnlyFavoritesHint": "关闭则在文件夹里随机",
   "wallpaperFavorite": "收藏这一张",
-  "wallpaperFavoriteHint": "只轮换收藏时，范围就是这些"
+  "wallpaperFavoriteHint": "只轮换收藏时，范围就是这些",
+  "wallpaperTextShadow": "文字阴影",
+  "wallpaperTextShadowHint": "壁纸在时给文字加一层阴影，深色照片上更清楚",
+  "wallpaperTextShadowOff": "关",
+  "wallpaperTextShadowLight": "轻",
+  "wallpaperTextShadowStrong": "强"
 }
