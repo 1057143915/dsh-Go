@@ -82,7 +82,8 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
   CustomWallpaper? _shown;
 
   ThemeData? _theme;
-  ThemeData? _guarded;
+  bool? _themeGuarded;
+  ThemeData? _wallpaperTheme;
   // 文字阴影的缓存：同一份 ThemeData + 同一档才复用，避免每帧新建 ThemeData 触发整页重建（掉帧）。
   ThemeData? _shadowBase;
   ThemeData? _shadowed;
@@ -224,13 +225,14 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
     final hasBackdrop = _image != null || videoShowing;
     final guardSource = videoShowing ? (activeWallpaper ?? shown) : (shown ?? activeWallpaper);
     final guard = hasBackdrop && (guardSource?.guard ?? WallpaperGuard.auto) != WallpaperGuard.off;
-    if (guard && !identical(theme, _theme)) {
+    if (hasBackdrop && (!identical(theme, _theme) || _themeGuarded != guard)) {
       _theme = theme;
-      _guarded = frame.look.guardTheme(theme);
+      _themeGuarded = guard;
+      _wallpaperTheme = wallpaperThemeFor(guard ? frame.look.guardTheme(theme) : theme, guarded: guard);
     }
     // 文字阴影：只在壁纸/视频真在时加，普通底色界面不受影响。
     final shadowLevel = hasBackdrop ? (ref.watch(wallpaperPoolProvider).value?.textShadow ?? 0) : 0;
-    ThemeData applied = guard ? _guarded! : theme;
+    ThemeData applied = hasBackdrop ? _wallpaperTheme! : theme;
     if (shadowLevel > 0) {
       if (!identical(applied, _shadowBase) || _shadowLevel != shadowLevel) {
         _shadowBase = applied;
@@ -247,6 +249,26 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
   }
 }
 
+/// Returns [theme] marked with `DshSurfaces.hasWallpaper = true` and softened card/pill
+/// surfaces for a custom wallpaper, keeping any theme pack's explicit `cardFill`.
+@visibleForTesting
+ThemeData wallpaperThemeFor(ThemeData theme, {bool guarded = true}) {
+  final surfaces = theme.extension<DshSurfaces>();
+  if (surfaces == null) return theme;
+  final pack = theme.extension<DshThemeStyle>()?.pack;
+  final overrides = pack == null
+      ? null
+      : (theme.brightness == Brightness.dark ? pack.palette.dark : pack.palette.light);
+  final next = surfaces.forWallpaper(theme.brightness, preserveCardFill: overrides?.cardFill != null, guarded: guarded);
+  return theme.copyWith(
+    extensions: [
+      for (final e in theme.extensions.values)
+        if (e is! DshSurfaces) e,
+      next,
+    ],
+  );
+}
+
 /// 给文字加阴影（壁纸在、且用户开了“文字阴影”时）：深色照片上文字边缘更立得住。
 ThemeData _withTextShadow(ThemeData theme, int level) {
   if (level <= 0) return theme;
@@ -259,21 +281,11 @@ ThemeData _withTextShadow(ThemeData theme, int level) {
   final t = theme.textTheme;
   return theme.copyWith(
     textTheme: t.copyWith(
-      displayLarge: s(t.displayLarge),
-      displayMedium: s(t.displayMedium),
-      displaySmall: s(t.displaySmall),
-      headlineLarge: s(t.headlineLarge),
-      headlineMedium: s(t.headlineMedium),
-      headlineSmall: s(t.headlineSmall),
-      titleLarge: s(t.titleLarge),
-      titleMedium: s(t.titleMedium),
-      titleSmall: s(t.titleSmall),
-      bodyLarge: s(t.bodyLarge),
-      bodyMedium: s(t.bodyMedium),
-      bodySmall: s(t.bodySmall),
-      labelLarge: s(t.labelLarge),
-      labelMedium: s(t.labelMedium),
-      labelSmall: s(t.labelSmall),
+      displayLarge: s(t.displayLarge), displayMedium: s(t.displayMedium), displaySmall: s(t.displaySmall),
+      headlineLarge: s(t.headlineLarge), headlineMedium: s(t.headlineMedium), headlineSmall: s(t.headlineSmall),
+      titleLarge: s(t.titleLarge), titleMedium: s(t.titleMedium), titleSmall: s(t.titleSmall),
+      bodyLarge: s(t.bodyLarge), bodyMedium: s(t.bodyMedium), bodySmall: s(t.bodySmall),
+      labelLarge: s(t.labelLarge), labelMedium: s(t.labelMedium), labelSmall: s(t.labelSmall),
     ),
   );
 }
