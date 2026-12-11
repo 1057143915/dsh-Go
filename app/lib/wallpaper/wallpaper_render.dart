@@ -302,12 +302,34 @@ class WallpaperRenderer {
       // edges become soft colour from the photo instead of a flat band.
       final screen = Size(outW.toDouble(), outH.toDouble());
       final fit = _contain(bounds.size, screen);
-      final fillSigma = math.max(sigmaPx, outW * 0.02);
-      final fill = Paint()
-        ..filterQuality = FilterQuality.low
-        ..imageFilter = ui.ImageFilter.blur(sigmaX: fillSigma, sigmaY: fillSigma, tileMode: TileMode.clamp);
-      final cover = _cover(bounds.size, screen).inflate(fillSigma * 2);
-      canvas.drawImageRect(source, bounds, cover, fill);
+      // 低分辨率模糊：先在 1/4 尺寸的小图上模糊，再放大铺满。模糊面积降到 1/16，
+      // 观感几乎不变，但定时轮换时不再每次都在主 isolate 上跑一次全屏大 sigma 模糊。
+      final smallW = math.max(8, outW ~/ 4);
+      final smallH = math.max(8, (outH * (smallW / outW)).round());
+      final small = Size(smallW.toDouble(), smallH.toDouble());
+      final smallSigma = math.max(sigmaPx / 4, smallW * 0.02);
+      final fillRecorder = ui.PictureRecorder();
+      Canvas(fillRecorder).drawImageRect(
+        source,
+        bounds,
+        _cover(bounds.size, small).inflate(smallSigma * 2),
+        Paint()
+          ..filterQuality = FilterQuality.low
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: smallSigma, sigmaY: smallSigma, tileMode: TileMode.clamp),
+      );
+      final fillPicture = fillRecorder.endRecording();
+      final fillImage = await fillPicture.toImage(smallW, smallH);
+      fillPicture.dispose();
+      try {
+        canvas.drawImageRect(
+          fillImage,
+          Rect.fromLTWH(0, 0, small.width, small.height),
+          Rect.fromLTWH(0, 0, screen.width, screen.height),
+          Paint()..filterQuality = FilterQuality.low,
+        );
+      } finally {
+        fillImage.dispose();
+      }
       // 轻微压暗，避免底色抢过主体。
       canvas.drawRect(Rect.fromLTWH(0, 0, screen.width, screen.height), Paint()..color = const Color(0x33000000));
       canvas.drawImageRect(source, bounds, fit, paint);

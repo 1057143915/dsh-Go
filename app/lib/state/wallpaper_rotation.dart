@@ -6,6 +6,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../wallpaper/wallpaper_pool.dart';
@@ -60,7 +61,23 @@ class WallpaperRotationOwner {
   }
 
   /// 换一张；池没设好、文件夹空、图都读不出来时什么也不做（rotate 自己判断）。
-  Future<void> _rotate() => _ref.read(customWallpaperProvider.notifier).rotate();
+  ///
+  /// 输入法弹着的时候这一拍跳过：换壁纸要在主 isolate 上烘焙一整张新图，正好和
+  /// 输入法的动画、聊天页重建抢同一帧，是「开合键盘时掉帧」最容易撞上的组合。
+  /// 让一拍就够 —— 下一拍（池的间隔）会照常换。
+  Future<void> _rotate() async {
+    if (_imeOpen()) return;
+    await _ref.read(customWallpaperProvider.notifier).rotate();
+  }
+
+  static bool _imeOpen() {
+    try {
+      final views = WidgetsBinding.instance.platformDispatcher.views;
+      return views.isNotEmpty && views.first.viewInsets.bottom > 0;
+    } catch (_) {
+      return false;
+    }
+  }
 
   void dispose() {
     _timer?.cancel();
