@@ -371,6 +371,16 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- 副屏: 主进程把 ImageReader.Surface 一次性寄存给 root app_process 子进程。
+             必须 exported 才能被 getContentProviderExternal 取到；安全性由 provider 内
+             Binder.getCallingUid() 只放行 uid 0 / 1000 保证。 -->
+        <provider
+            android:name=".phone.vd.VdSurfaceProvider"
+            android:authorities="${applicationId}.vd.surface"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:directBootAware="true" />
+
         <!-- 不打扰模式: self-ADB wireless-debugging pairing code, typed in the notification. -->
         <receiver
             android:name=".phone.background.AdbPairingNotification$Receiver"

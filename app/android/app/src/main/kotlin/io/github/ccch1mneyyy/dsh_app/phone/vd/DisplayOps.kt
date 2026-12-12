@@ -1,0 +1,255 @@
+package io.github.ccch1mneyyy.dsh_app.phone.vd
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.util.SparseArray
+import android.os.Process
+import android.view.Display
+import android.view.accessibility.AccessibilityWindowInfo
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
+
+/**
+ * 副屏上的实际操作：启动应用、注入触摸/按键、读界面、截图、搬回主屏。
+ *
+ * 注入统一走 root 的 `input -d <displayId> ...`，不提供不带 -d 的路径。
+ */
+object DisplayOps {
+
+    data class ObserveResult(
+        val windows: List<AccessibilityWindowInfo>,
+        val active: AccessibilityWindowInfo?
+    )
+
+    // -------------------------------------------------------------- 启动到副屏
+
+    /**
+     * 在副屏启动应用。优先 root 的 `am start --user <uid/100000> --display <id> -n <component>`，
+     * 因为 ActivityTaskManager 会按 display 的 canHostTasks 与调用者权限校验一次；
+     * 只有 am 失败才回退 ActivityOptions.setLaunchDisplayId。
+     */
+    fun launchOnVirtualDisplay(context: Context, displayId: Int, intent: Intent): Boolean {
+        if (!VdContract.isVirtual(displayId)) return false
+        val component = intent.component?.flattenToShortString()
+        if (!component.isNullOrBlank()) {
+            val userId = Process.myUid() / 100000
+            if (rootExec("am start --user $userId --display $displayId -n " + VirtualDisplayHost.shellQuote(component))) {
+                return true
+            }
+        }
+        return launchWithActivityOptions(context, displayId, intent)
+    }
+
+    private fun launchWithActivityOptions(context: Context, displayId: Int, intent: Intent): Boolean {
+        return runCatching {
+            val optionsClass = Class.forName("android.app.ActivityOptions")
+            val options = optionsClass.getMethod("makeBasic").invoke(null)
+            optionsClass.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType)
+                .invoke(options, displayId)
+            val bundle = optionsClass.getMethod("toBundle").invoke(options) as? Bundle
+            context.startActivity(
+                Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                bundle
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    // ------------------------------------------------------------ root 注入
+
+    fun tapOnDisplay(displayId: Int, x: Int, y: Int): Boolean =
+        rootExec("input -d $displayId tap $x $y")
+
+    fun swipeOnDisplay(
+        displayId: Int,
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Int = 300
+    ): Boolean =
+        rootExec("input -d $displayId swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(30, 3000)}")
+
+    fun keyOnDisplay(displayId: Int, keyCode: Int): Boolean =
+        rootExec("input -d $displayId keyevent $keyCode")
+
+    /** input text 只支持 ASCII；空格和中文返回 false，不偷偷把输入打到主屏。 */
+    fun textOnDisplay(displayId: Int, text: String): Boolean {
+        if (text.any { it.toInt() > 127 || it == ' ' }) return false
+        return rootExec("input -d $displayId text " + VirtualDisplayHost.shellQuote(text))
+    }
+
+    private fun rootExec(command: String): Boolean = runCatching {
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = AtomicReference("")
+        val latch = CountDownLatch(1)
+        Thread({
+            output.set(
+                runCatching {
+                    BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).readText()
+                }.getOrDefault("")
+            )
+            latch.countDown()
+        }, "vd-root-exec-reader").apply { isDaemon = true }.start()
+        val drained = latch.await(8, TimeUnit.SECONDS)
+        val exit = if (drained) runCatching { process.waitFor() }.getOrDefault(-1) else -1
+        drained && exit == 0
+    }.getOrDefault(false)
+
+    // ------------------------------------------------------------- 读界面
+
+    /**
+     * 取副屏上的窗口。必须开 flagRetrieveInteractiveWindows，
+     * 否则 getWindowsOnAllDisplays() 只给主屏。
+     */
+    fun windowsOnDisplay(service: AccessibilityService, displayId: Int): List<AccessibilityWindowInfo> {
+        val raw = runCatching {
+            AccessibilityService::class.java
+                .getMethod("getWindowsOnAllDisplays")
+                .invoke(service) as? SparseArray<*>
+        }.getOrNull()
+        val windows = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            raw?.get(displayId) as? List<AccessibilityWindowInfo>
+        }.getOrNull().orEmpty()
+        return windows.filter {
+            it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }
+    }
+
+    /** 副屏当前应有的活动窗口：图层最高者优先，附带 active/focused 再排序一次。 */
+    fun observeOnDisplay(service: AccessibilityService, displayId: Int): ObserveResult {
+        val windows = windowsOnDisplay(service, displayId)
+        val sorted = windows.sortedWith(
+            compareByDescending<AccessibilityWindowInfo> { it.layer }
+                .thenByDescending { it.isFocused || it.isActive }
+        )
+        return ObserveResult(windows, sorted.firstOrNull())
+    }
+
+    fun activeWindowOnDisplay(service: AccessibilityService, displayId: Int): AccessibilityWindowInfo? =
+        observeOnDisplay(service, displayId).active
+
+    // ------------------------------------------------------------- 截图
+
+    /**
+     * 截指定显示屏：优先 ImageReader 最新帧，没帧才走 AccessibilityService.takeScreenshot(displayId)。
+     * takeScreenshot 是 API 30+ 的方法，本地用低版本 android.jar 编译时也必须走反射。
+     */
+    fun screenshotOnDisplay(service: AccessibilityService, displayId: Int): Bitmap? {
+        VirtualDisplayHost.captureLatestFrame(displayId, 800L)?.let { return it }
+        return screenshotViaAccessibility(service, displayId)
+    }
+
+    private fun screenshotViaAccessibility(service: AccessibilityService, displayId: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val callbackClass = runCatching {
+            Class.forName("android.accessibilityservice.AccessibilityService\$TakeScreenshotCallback")
+        }.getOrNull() ?: return null
+        val method = runCatching {
+            AccessibilityService::class.java.getMethod(
+                "takeScreenshot",
+                Int::class.javaPrimitiveType,
+                Executor::class.java,
+                callbackClass
+            )
+        }.getOrNull() ?: return null
+
+        val result = AtomicReference<Bitmap?>(null)
+        val latch = CountDownLatch(1)
+        val executor = Executor { command -> Thread(command, "vd-screenshot-callback").start() }
+        val handler = InvocationHandler { _, called, args ->
+            when (called?.name) {
+                "onSuccess" -> {
+                    val screenshot = args?.getOrNull(0)
+                    result.set(bitmapFromScreenshot(screenshot))
+                    latch.countDown()
+                }
+                "onFailure" -> latch.countDown()
+            }
+            null
+        }
+        val callback = Proxy.newProxyInstance(callbackClass.classLoader, arrayOf(callbackClass), handler)
+        val scheduled = runCatching {
+            method.invoke(service, displayId, executor, callback)
+            true
+        }.getOrDefault(false)
+        if (!scheduled) return null
+        runCatching { latch.await(3, TimeUnit.SECONDS) }
+        return result.get()
+    }
+
+    private fun bitmapFromScreenshot(screenshot: Any?): Bitmap? {
+        if (screenshot == null) return null
+        return runCatching {
+            val hardwareBuffer = screenshot.javaClass.getMethod("getHardwareBuffer").invoke(screenshot)
+            val colorSpace = screenshot.javaClass.getMethod("getColorSpace").invoke(screenshot)
+            if (hardwareBuffer == null) return null
+            val hardwareBufferClass = Class.forName("android.hardware.HardwareBuffer")
+            val colorSpaceClass = Class.forName("android.graphics.ColorSpace")
+            val wrap = Bitmap::class.java.getMethod("wrapHardwareBuffer", hardwareBufferClass, colorSpaceClass)
+            val bitmap = wrap.invoke(null, hardwareBuffer, colorSpace) as? Bitmap
+            val copied = bitmap?.copy(Bitmap.Config.ARGB_8888, false)
+            if (copied !== bitmap) runCatching { bitmap?.recycle() }
+            copied
+        }.also {
+            runCatching {
+                val hardwareBuffer = screenshot.javaClass.getMethod("getHardwareBuffer").invoke(screenshot)
+                hardwareBuffer?.javaClass?.getMethod("close")?.invoke(hardwareBuffer)
+            }
+        }.getOrNull()
+    }
+
+    // --------------------------------------------------------- 搬回物理主屏
+
+    /**
+     * 把副屏里的任务原位搬到主屏。走到这一步说明需要用户本人看/操作
+     * （收银台、验证码、FLAG_SECURE 窗口），不是后台任务了。
+     */
+    fun moveToMainDisplay(context: Context, displayId: Int, packageName: String? = null): Boolean =
+        runBridge(
+            context,
+            JSONObject()
+                .put("action", "move_to_main")
+                .put("display_id", displayId)
+                .put("package_name", packageName.orEmpty())
+        )?.optBoolean("ok") == true
+
+    /** 另起一个 uid 0 的 app_process 跑一次性动作（主副屏之间搬任务），不复用 hold 进程。 */
+    private fun runBridge(context: Context, payload: JSONObject): JSONObject? {
+        return runCatching {
+            val command = "CLASSPATH=" + VirtualDisplayHost.shellQuote(context.applicationInfo.sourceDir) +
+                " app_process /system/bin ${VdContract.BRIDGE_CLASS}"
+            val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+            process.outputStream.write((payload.toString() + "\n").toByteArray(Charsets.UTF_8))
+            process.outputStream.flush()
+            process.outputStream.close()
+            var result: JSONObject? = null
+            BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.startsWith(VdContract.RESULT_PREFIX)) {
+                        result = runCatching {
+                            JSONObject(line.removePrefix(VdContract.RESULT_PREFIX).trim())
+                        }.getOrNull()
+                        break
+                    }
+                }
+            }
+            process.waitFor()
+            result
+        }.getOrNull()
+    }
+}
