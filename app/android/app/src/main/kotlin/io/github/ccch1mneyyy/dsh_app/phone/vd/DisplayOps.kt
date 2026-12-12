@@ -102,8 +102,16 @@ object DisplayOps {
     private fun launchOnMainThenMove(context: Context, displayId: Int, intent: Intent): Boolean {
         val launchIntent = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val packageName = launchIntent.component?.packageName ?: runCatching {
-            val query = Intent(launchIntent).addCategory(Intent.CATEGORY_BROWSABLE)
+            val query = Intent(launchIntent)
+                .addCategory(Intent.CATEGORY_DEFAULT)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
             context.packageManager.queryIntentActivities(query, 0)
+                .asSequence()
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull()
+        }.getOrNull() ?: runCatching {
+            // 某些 ROM 的浏览器只声明 DEFAULT，不声明 BROWSABLE；再试一次裸 VIEW。
+            context.packageManager.queryIntentActivities(Intent(launchIntent), 0)
                 .asSequence()
                 .mapNotNull { it.activityInfo?.packageName }
                 .firstOrNull()
