@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.vd
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -20,6 +21,8 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * 主进程里的副屏悬浮层。
@@ -256,6 +259,8 @@ class VdOverlayWindow(
                 onMinimize = { closePanel() },
                 onRetry = { ensureSession() },
                 onOpenUrl = { launchConfiguredUrl(force = true) },
+                onScreenshot = { captureScreenshot() },
+                onWindows = { probeWindows() },
                 onStop = {
                     stop()
                     onStopRequested()
@@ -298,9 +303,79 @@ class VdOverlayWindow(
             ensureSession()
         } else {
             current.setDisplaySize(session!!.width, session!!.height)
-            current.setStatus("副屏 $displayId 已连接")
+            current.setStatus(sessionStatus(session!!))
             startFramePump()
         }
+    }
+
+    private fun sessionStatus(value: VirtualDisplayHost.Session): String {
+        val check = value.selfCheck
+        val flags = check?.displayFlagsHex ?: "?"
+        val ime = check?.imePolicyActual?.toString() ?: "?"
+        return "副屏 ${value.displayId} 已连接 · flags=$flags · IME=$ime"
+    }
+
+    /** 面板“截图”：优先 ImageReader 最新帧，无帧才走 AccessibilityService.takeScreenshot(displayId)。 */
+    private fun captureScreenshot() {
+        val current = session ?: return
+        val id = current.displayId
+        panel?.setStatus("正在截图 $id…")
+        Thread({
+            val bitmap = runCatching {
+                val service = PhoneA11yService.instance
+                if (service != null) {
+                    DisplayOps.screenshotOnDisplay(service, id)
+                } else {
+                    current.captureLatestFrame(800L)
+                }
+            }.getOrNull()
+            val path = bitmap?.let { saveScreenshot(it) }
+            main.post {
+                if (alive.get()) {
+                    panel?.setStatus(
+                        if (path != null) "截图已保存：$path"
+                        else "截图失败：ImageReader 无帧且无障碍不可用"
+                    )
+                }
+            }
+        }, "vd-overlay-screenshot").start()
+    }
+
+    private fun saveScreenshot(bitmap: Bitmap): String? = runCatching {
+        val dir = appContext.getExternalFilesDir("vd-screenshots") ?: appContext.filesDir
+        dir.mkdirs()
+        val file = File(dir, "vd-${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.absolutePath
+    }.onFailure { Log.w(TAG, "screenshot save failed", it) }
+        .getOrNull()
+        .also { bitmap.recycle() }
+
+    /** 面板“窗口”：走 AccessibilityService.getWindowsOnAllDisplays(displayId)，显示窗口数与顶层包名。 */
+    private fun probeWindows() {
+        val current = session ?: return
+        val service = PhoneA11yService.instance
+        if (service == null) {
+            panel?.setStatus("窗口读取失败：无障碍服务未连接")
+            return
+        }
+        panel?.setStatus("正在读取窗口…")
+        Thread({
+            val result = runCatching {
+                DisplayOps.observeOnDisplay(service, current.displayId)
+            }.getOrNull()
+            val packageName = runCatching {
+                result?.active?.root?.packageName?.toString()
+            }.getOrNull()
+            main.post {
+                if (alive.get()) {
+                    panel?.setStatus(
+                        if (result == null) "窗口读取失败"
+                        else "窗口 ${result.windows.size} 个 · 顶层 ${packageName ?: "未知"}"
+                    )
+                }
+            }
+        }, "vd-overlay-windows").start()
     }
 
     private fun closePanel() {
@@ -337,7 +412,7 @@ class VdOverlayWindow(
                 launchedForSession = false
                 panel?.setDisplaySize(newSession.width, newSession.height)
                 updatePanelSize(newSession)
-                panel?.setStatus("副屏 $displayId 已连接")
+                panel?.setStatus(sessionStatus(newSession))
                 startFramePump()
                 resetIdleRelease()
                 launchConfiguredUrl(force = false)
@@ -356,9 +431,10 @@ class VdOverlayWindow(
             val opened = DisplayOps.launchUrlOnVirtualDisplay(appContext, id, url)
             main.post {
                 if (alive.get()) {
+                    val base = session?.let { sessionStatus(it) } ?: "副屏 $id 已连接"
                     panel?.setStatus(
-                        if (opened) "副屏 $id 已连接 · 已打开网页"
-                        else "副屏 $id 已连接 · 网页启动失败，可点「网页」重试"
+                        if (opened) "$base · 已打开网页"
+                        else "$base · 网页启动失败，可点「网页」重试"
                     )
                 }
             }
@@ -495,6 +571,8 @@ private class VdPanelView(
     private val onMinimize: () -> Unit,
     private val onRetry: () -> Unit,
     private val onOpenUrl: () -> Unit,
+    private val onScreenshot: () -> Unit,
+    private val onWindows: () -> Unit,
     private val onStop: () -> Unit
 ) : LinearLayout(context) {
 
@@ -525,11 +603,15 @@ private class VdPanelView(
         }
         val open = action("网页", onOpenUrl)
         val retry = action("重试", onRetry)
+        val screenshot = action("截图", onScreenshot)
+        val windows = action("窗口", onWindows)
         val minimize = action("收起", onMinimize)
         val stop = action("停止", onStop)
         header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         header.addView(open)
         header.addView(retry)
+        header.addView(screenshot)
+        header.addView(windows)
         header.addView(minimize)
         header.addView(stop)
 
