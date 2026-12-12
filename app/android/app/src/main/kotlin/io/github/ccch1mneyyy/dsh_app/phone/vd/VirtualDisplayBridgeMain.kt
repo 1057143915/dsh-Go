@@ -906,16 +906,29 @@ internal object VirtualDisplayBridgeMain {
             .put("params", 2)
             .put("task_id", matchedTaskId)
 
-        val moved = runCatching {
+        val move = runCatching {
             moveMethod.invoke(service, matchedTaskId, targetDisplayId) as? Boolean
-        }.getOrNull()
+        }
+        val moved = move.getOrNull()
+        val moveError = move.exceptionOrNull()
+        if (moved != true) {
+            return JSONObject()
+                .put("ok", false)
+                .put("code", "MOVE_FAILED")
+                .put("reason", moveError?.javaClass?.name + ": " + (moveError?.message ?: "returned $moved"))
+                .put("class", "android.app.IActivityTaskManager")
+                .put("method", "moveRootTaskToDisplay")
+                .put("params", 2)
+                .put("task_id", matchedTaskId)
+                .put("target_display_id", targetDisplayId)
+        }
         val focusMethod = serviceClass.methods.firstOrNull {
             it.name == "setFocusedRootTask" && it.parameterCount == 1
         }
         runCatching { focusMethod?.invoke(service, matchedTaskId) }
         return JSONObject()
-            .put("ok", moved != false)
-            .put("code", if (moved == false) "MOVE_FAILED" else "OK")
+            .put("ok", true)
+            .put("code", "OK")
             .put("task_id", matchedTaskId)
             .put("target_display_id", targetDisplayId)
     }

@@ -101,10 +101,13 @@ object DisplayOps {
     }
 
     private fun hasWindowOnDisplay(displayId: Int): Boolean {
+        // Android 16 的 dumpsys window 既有 `Display #13: [...]` 也有无冒号的
+        // `Display #13` 段；不能只匹配带冒号的旧格式。窗口实际归属看 Window #
+        // 条目后面的 mDisplayId=。
         val output = rootExecOutput(
-            "dumpsys window 2>/dev/null | grep -A1 'Display #$displayId:' | head -3"
+            "dumpsys window 2>/dev/null | grep -B2 -A1 'mDisplayId=$displayId' | head -20"
         ) ?: return false
-        return output.contains("displayId=$displayId")
+        return output.contains("Window #") && output.contains("mDisplayId=$displayId")
     }
 
     /**
