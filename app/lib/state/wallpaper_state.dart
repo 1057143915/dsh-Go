@@ -323,28 +323,35 @@ class CustomWallpaperController extends AsyncNotifier<CustomWallpaper?> {
       if (pool.onlyFavorites && pool.favorites.isNotEmpty) {
         images = images.where(pool.favorites.contains).toList();
       }
-      final (path, _) = WallpaperPool.next(images, pool.queue, pool.last);
-      if (path == null) return;
-      final (wallpaper, _) = await _adoptDirect(path);
-      if (wallpaper == null) return;
-      final prepared = wallpaper.copyWith(
-        guard: pool.guard,
-        contain: pool.contain,
-        darken: pool.darken,
-        blur: pool.blur ?? wallpaper.blur,
-        lighten: pool.lighten ?? wallpaper.lighten,
-        dim: pool.dim ?? wallpaper.dim,
-      );
       final lightweight = ref.read(performanceDefaultsProvider.select((p) => p.lightweight));
       final on = frame.copyWith(lightweight: lightweight);
-      baked = await ref.read(wallpaperRendererProvider).bake(
-        prepared.copyWith(volume: 0),
-        on,
-        moving: on.plays(prepared),
-      );
-      if (baked == null) return;
-      WallpaperPrebake.put(WallpaperPrebake.keyOf(prepared, on), baked);
-      baked = null; // 所有权交给缓存
+      // 双缓冲：连烘两拍，连按两次「换一张」也不会当场烘焙。
+      var queue = pool.queue;
+      var previous = pool.last;
+      for (var ahead = 0; ahead < 2; ahead++) {
+        final (path, rest) = WallpaperPool.next(images, queue, previous);
+        if (path == null) break;
+        queue = rest;
+        previous = path;
+        final (wallpaper, _) = await _adoptDirect(path);
+        if (wallpaper == null) continue;
+        final prepared = wallpaper.copyWith(
+          guard: pool.guard,
+          contain: pool.contain,
+          darken: pool.darken,
+          blur: pool.blur ?? wallpaper.blur,
+          lighten: pool.lighten ?? wallpaper.lighten,
+          dim: pool.dim ?? wallpaper.dim,
+        );
+        baked = await ref.read(wallpaperRendererProvider).bake(
+          prepared.copyWith(volume: 0),
+          on,
+          moving: on.plays(prepared),
+        );
+        if (baked == null) continue;
+        WallpaperPrebake.put(WallpaperPrebake.keyOf(prepared, on), baked);
+        baked = null; // 所有权交给缓存
+      }
     } catch (_) {
       baked?.dispose();
     } finally {

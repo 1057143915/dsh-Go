@@ -10,12 +10,14 @@
 // 观感整套存在池里，换下一张照样沿用：模糊 / 提亮 / 压暗 / 压黑 / 铺满还是整图 / 文字保护。
 // 设一次管到底，换图不会把它们打回默认。
 
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show Brightness;
 
 import 'package:flutter/foundation.dart' show compute;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'custom_wallpaper.dart';
@@ -266,6 +268,61 @@ class WallpaperPool {
   /// 缓存最多留这么多条（每个文件夹一条），免得换过很多目录后一直堆着。
   static const _cacheLimit = 8;
 
+  /// 目录清单落盘：冷启动时不必把几千个文件重扫一遍（扫描本身在后台 isolate，
+  /// 这里省的是「第一次列举要等」的那点延迟）。有效期 30 分钟：往文件夹里新放的照片
+  /// 最多半小时后就能被看到。
+  static const _diskTtl = Duration(minutes: 30);
+  static bool _coldRead = false;
+
+  static Future<File?> _diskFile() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      return File('${support.path}/wallpaper_scan.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 冷启动第一次列举时读一次；同一进程里之后只认内存缓存。
+  static Future<List<String>?> _readDisk(String directory, bool onlyPictures) async {
+    if (_coldRead) return null;
+    final file = await _diskFile();
+    if (file == null || !file.existsSync()) return null;
+    try {
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return null;
+      final at = raw['at'];
+      final stamp = at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
+      if (stamp == null || DateTime.now().difference(stamp) > _diskTtl) return null;
+      if (raw['dir'] != directory || raw['only'] != onlyPictures) return null;
+      final images = raw['images'];
+      if (images is! List) return null;
+      final list = [for (final path in images) if (path is String) path];
+      _coldRead = true;
+      return list;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeDisk(String directory, bool onlyPictures, List<String> images) async {
+    final file = await _diskFile();
+    if (file == null) return;
+    try {
+      await file.writeAsString(
+        jsonEncode({
+          'at': DateTime.now().millisecondsSinceEpoch,
+          'dir': directory,
+          'only': onlyPictures,
+          'images': images,
+        }),
+        flush: true,
+      );
+    } catch (_) {
+      // 落盘失败不影响功能：下次照常重扫。
+    }
+  }
+
   static List<String>? _cached(String key) {
     final hit = _cache[key];
     if (hit == null) return null;
@@ -292,9 +349,17 @@ class WallpaperPool {
     final key = 'img|$directory|$limit';
     final cached = _cached(key);
     if (cached != null) return cached;
+    if (limit == maxImages) {
+      final fromDisk = await _readDisk(directory, true);
+      if (fromDisk != null && fromDisk.isNotEmpty) {
+        _remember(key, fromDisk);
+        return fromDisk;
+      }
+    }
     // 文件遍历放到后台 isolate：不占 UI 线程，切换聊天框时不会掉帧。
     final found = await _scan((directory, limit, true));
     _remember(key, found);
+    if (limit == maxImages) unawaited(_writeDisk(directory, true, found));
     return found;
   }
 
@@ -304,8 +369,16 @@ class WallpaperPool {
     final key = 'all|$directory|$limit';
     final cached = _cached(key);
     if (cached != null) return cached;
+    if (limit == maxImages) {
+      final fromDisk = await _readDisk(directory, false);
+      if (fromDisk != null && fromDisk.isNotEmpty) {
+        _remember(key, fromDisk);
+        return fromDisk;
+      }
+    }
     final found = await _scan((directory, limit, false));
     _remember(key, found);
+    if (limit == maxImages) unawaited(_writeDisk(directory, false, found));
     return found;
   }
 

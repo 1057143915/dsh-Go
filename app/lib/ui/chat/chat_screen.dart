@@ -2094,6 +2094,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // messages stay in sight above the composer.
     final typing =
         MediaQuery.sizeOf(context).height < WindowClass.compactHeight && MediaQuery.viewInsetsOf(context).bottom > 0;
+    // 键盘弹着时不画底部渐进模糊：这时列表被压得很短，遮不住多少内容，
+    // 而它是全屏 BackdropFilter，正好和输入法的弹出动画抢同一帧。
+    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
     // 「自动允许中」/「完全权限」 ride on the bar right above the composer, not a
     // row of their own: beside the activity strip while a reply generates, at
     // the start of the capsule row otherwise. Their own row only where neither
@@ -2245,7 +2248,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   LayoutId(
                     id: _Slot.veilBlur,
                     child: IgnorePointer(
-                      child: sessionId == null || idleBlank
+                      child: sessionId == null || idleBlank || keyboardUp
                           ? const SizedBox.shrink()
                           : ValueListenableBuilder<double>(
                               valueListenable: _bottomScrolled,

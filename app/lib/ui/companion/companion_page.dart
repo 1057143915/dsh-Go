@@ -82,7 +82,6 @@ import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../common/sheet_title_bar.dart';
 import '../modes/mode_switch.dart';
-import '../modes/mode_tabs.dart' show leaveModeTab;
 import '../settings/appearance/appearance_page.dart' show AccentDot;
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
@@ -4538,8 +4537,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           grouped: true,
           onTap: () {
             _acted();
-            // 伙伴 is a tab: back goes to 工作 rather than closing the app.
-            if (leaveModeTab(context)) return;
             unawaited(Navigator.of(context).maybePop());
           },
         ),
