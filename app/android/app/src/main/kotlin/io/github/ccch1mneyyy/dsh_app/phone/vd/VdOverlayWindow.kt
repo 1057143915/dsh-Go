@@ -304,10 +304,11 @@ class VdOverlayWindow(
     }
 
     private fun closePanel() {
+        // “收起”只隐藏预览面板，副屏和其中的任务继续运行；释放只能走“停止”或服务销毁。
         panelVisible = false
         panel?.visibility = View.GONE
         stopFramePump()
-        scheduleRelease()
+        resetIdleRelease()
     }
 
     private fun ensureSession() {
@@ -394,23 +395,9 @@ class VdOverlayWindow(
     }
 
     private fun resetIdleRelease() {
+        // 悬浮标/面板收起后不自动释放副屏；任务可能正在副屏后台运行。显式“停止”才 release。
         idleRelease?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!alive.get() || panelVisible) return@Runnable
-            if (session != null) {
-                runCatching { VirtualDisplayHost.release() }
-                session = null
-                displayId = 0
-                panel?.setFramePlaceholder()
-                panel?.setStatus("副屏已释放，点悬浮标重新打开")
-            }
-        }
-        idleRelease = runnable
-        main.postDelayed(runnable, IDLE_RELEASE_MS)
-    }
-
-    private fun scheduleRelease() {
-        resetIdleRelease()
+        idleRelease = null
     }
 
     private fun panelLayoutParams(context: Context): WindowManager.LayoutParams {
@@ -481,7 +468,6 @@ class VdOverlayWindow(
 
     companion object {
         private const val TAG = "VdOverlayWindow"
-        private const val IDLE_RELEASE_MS = 5 * 60 * 1000L
     }
 }
 
