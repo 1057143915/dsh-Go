@@ -181,25 +181,16 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
         }, "vd-preview-open").start()
     }
 
+    /**
+     * 预览页也是副屏的可见宿主：切到后台或暂时无触摸时不释放副屏，
+     * 只有用户点「关闭」或 Activity 销毁才释放，避免副屏里的任务被误杀。
+     */
     private fun resetIdleClose() {
-        idleClose?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!alive.get()) return@Runnable
-            status.text = "5 分钟无操作，已自动关闭副屏；点「打开网页」可重新开始"
-            stopPreview()
-        }
-        idleClose = runnable
-        main.postDelayed(runnable, IDLE_CLOSE_MS)
+        // 保留方法调用点；副屏生命周期不在这里做自动回收。
     }
 
     private fun scheduleBackgroundClose() {
-        backgroundClose?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            stopPreview()
-            if (!isFinishing) finish()
-        }
-        backgroundClose = runnable
-        main.postDelayed(runnable, BACKGROUND_CLOSE_MS)
+        // 明确禁用后台自动释放。
     }
 
     private fun cancelBackgroundClose() {
@@ -214,7 +205,7 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
 
     override fun onStop() {
         super.onStop()
-        if (alive.get()) scheduleBackgroundClose()
+        // 不在这里释放副屏；只有显式关闭或 onDestroy 才释放。
     }
 
     override fun onDestroy() {
