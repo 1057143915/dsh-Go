@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.SparseArray
@@ -49,6 +50,25 @@ object DisplayOps {
             }
         }
         return launchWithActivityOptions(context, displayId, intent)
+    }
+
+    /**
+     * 在副屏打开网页：优先 root 的 `am start -a VIEW -d <url>`；失败才回退
+     * ActivityOptions.setLaunchDisplayId。URL 只走独立参数，不拼进组件名。
+     */
+    fun launchUrlOnVirtualDisplay(context: Context, displayId: Int, url: String): Boolean {
+        if (!VdContract.isVirtual(displayId)) return false
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val userId = Process.myUid() / 100000
+        if (rootExec("am start --user $userId --display $displayId -a android.intent.action.VIEW -d " + VirtualDisplayHost.shellQuote(trimmed))) {
+            return true
+        }
+        return launchWithActivityOptions(
+            context,
+            displayId,
+            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        )
     }
 
     private fun launchWithActivityOptions(context: Context, displayId: Int, intent: Intent): Boolean {

@@ -95,6 +95,21 @@
                  (MainActivity.getMetaData reads the meta-data above whichever alias opened it.) -->
         </activity>
 
+        <!-- 可见副屏预览：原生预览页直接读 VirtualDisplayHost 的 ImageReader 帧；
+             手指点击/滑动由 DisplayOps 注入到虚拟屏。独立入口，不替换 MainActivity。 -->
+        <activity
+            android:name=".phone.vd.VdPreviewActivity"
+            android:exported="true"
+            android:label="副屏预览"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- 桌面图标 (icons/LauncherIcons.kt): one launcher entry per icon, all opening MainActivity;
              exactly one is enabled. Each carries the long-press shortcuts (新对话, 语音输入;
              recent conversations are moved over by shortcuts/ShortcutsPlugin.rebind).
