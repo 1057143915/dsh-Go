@@ -100,14 +100,18 @@ object DisplayOps {
      * 主路线仍是上面的 am start --display；这条只在两条标准路径都失败时执行。
      */
     private fun launchOnMainThenMove(context: Context, displayId: Int, intent: Intent): Boolean {
-        val packageName = intent.component?.packageName ?: runCatching {
-            context.packageManager.resolveActivity(
-                Intent(intent),
-                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-            )?.activityInfo?.packageName
+        val launchIntent = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val packageName = launchIntent.component?.packageName ?: runCatching {
+            val query = Intent(launchIntent).addCategory(Intent.CATEGORY_BROWSABLE)
+            context.packageManager.queryIntentActivities(query, 0)
+                .asSequence()
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull()
         }.getOrNull() ?: return false
+        // 隐式 URL 在该 ROM 上没有 default，显式 setPackage 后系统才会选中浏览器。
+        if (launchIntent.component == null) launchIntent.setPackage(packageName)
         val started = runCatching {
-            context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(launchIntent)
             true
         }.getOrDefault(false)
         if (!started) return false
