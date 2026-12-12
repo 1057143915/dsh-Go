@@ -78,7 +78,7 @@ object DisplayOps {
     }
 
     private fun launchWithActivityOptions(context: Context, displayId: Int, intent: Intent): Boolean {
-        return runCatching {
+        val launched = runCatching {
             val optionsClass = Class.forName("android.app.ActivityOptions")
             val options = optionsClass.getMethod("makeBasic").invoke(null)
             optionsClass.getMethod("setLaunchDisplayId", Int::class.javaPrimitiveType)
@@ -90,6 +90,21 @@ object DisplayOps {
             )
             true
         }.getOrDefault(false)
+        if (!launched) return false
+        // Android 16 上 setLaunchDisplayId 可能被 SafeActivityOptions 静默忽略，
+        // startActivity 不抛异常但窗口仍在主屏；必须回读目标 display 的实际 window。
+        repeat(3) {
+            if (hasWindowOnDisplay(displayId)) return true
+            runCatching { Thread.sleep(250L) }
+        }
+        return false
+    }
+
+    private fun hasWindowOnDisplay(displayId: Int): Boolean {
+        val output = rootExecOutput(
+            "dumpsys window 2>/dev/null | grep -A1 'Display #$displayId:' | head -3"
+        ) ?: return false
+        return output.contains("displayId=$displayId")
     }
 
     /**
@@ -169,7 +184,12 @@ object DisplayOps {
         return rootExec("input -d $displayId text " + VirtualDisplayHost.shellQuote(text))
     }
 
-    private fun rootExec(command: String): Boolean = runCatching {
+    private fun rootExec(command: String): Boolean = rootExecResult(command).first
+
+    private fun rootExecOutput(command: String): String? =
+        rootExecResult(command).takeIf { it.first }?.second
+
+    private fun rootExecResult(command: String): Pair<Boolean, String> = runCatching {
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = AtomicReference("")
         val latch = CountDownLatch(1)
@@ -183,8 +203,8 @@ object DisplayOps {
         }, "vd-root-exec-reader").apply { isDaemon = true }.start()
         val drained = latch.await(8, TimeUnit.SECONDS)
         val exit = if (drained) runCatching { process.waitFor() }.getOrDefault(-1) else -1
-        drained && exit == 0
-    }.getOrDefault(false)
+        (drained && exit == 0) to output.get()
+    }.getOrDefault(false to "")
 
     // ------------------------------------------------------------- 读界面
 
