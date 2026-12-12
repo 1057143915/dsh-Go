@@ -95,12 +95,11 @@
                  (MainActivity.getMetaData reads the meta-data above whichever alias opened it.) -->
         </activity>
 
-        <!-- 可见副屏预览：原生预览页直接读 VirtualDisplayHost 的 ImageReader 帧；
-             手指点击/滑动由 DisplayOps 注入到虚拟屏。独立入口，不替换 MainActivity。 -->
+        <!-- 副屏悬浮标控制页：开启后由 VdOverlayService 在主屏显示可拖动悬浮标。 -->
         <activity
-            android:name=".phone.vd.VdPreviewActivity"
+            android:name=".phone.vd.VdOverlayActivity"
             android:exported="true"
-            android:label="副屏预览"
+            android:label="副屏悬浮标"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:windowSoftInputMode="adjustResize">
@@ -109,6 +108,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 可见副屏全屏预览：保留作为调试和对照入口，可从悬浮标控制页打开。 -->
+        <activity
+            android:name=".phone.vd.VdPreviewActivity"
+            android:exported="true"
+            android:label="副屏全屏预览"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 桌面图标 (icons/LauncherIcons.kt): one launcher entry per icon, all opening MainActivity;
              exactly one is enabled. Each carries the long-press shortcuts (新对话, 语音输入;
@@ -355,6 +363,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Shows the user's floating assistant pet while their remote agent session runs" />
+        </service>
+
+        <!-- 副屏悬浮标：主进程只管理悬浮窗口和帧显示，VirtualDisplay 仍由 root app_process 创建。 -->
+        <service
+            android:name=".phone.vd.VdOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's secondary-display floating bubble and preview window available while enabled" />
         </service>
 
         <!-- Keeps an active voice call running in the background (speech/VoiceCallService.kt). -->

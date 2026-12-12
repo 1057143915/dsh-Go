@@ -310,7 +310,11 @@ object VirtualDisplayHost {
         @Suppress("DEPRECATION")
         display.getRealMetrics(metrics)
         if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return@runCatching null
-        intArrayOf(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        // getRealMetrics 在横屏时会返回旋转后的 2608x1200；副屏固定为物理面板的自然
+        // 方向，不能跟随当前 Activity/系统旋转，因此统一取短边为宽、长边为高。
+        val width = minOf(metrics.widthPixels, metrics.heightPixels)
+        val height = maxOf(metrics.widthPixels, metrics.heightPixels)
+        intArrayOf(width, height, metrics.densityDpi)
     }.getOrNull()
 
     fun shellQuote(raw: String): String = "'" + raw.replace("'", "'\\''") + "'"

@@ -54,6 +54,26 @@ object VdContract {
             VD_FLAG_OWN_FOCUS or
             VD_FLAG_STEAL_TOP_FOCUS_DISABLED
 
+    /**
+     * 允许写入 VirtualDisplayConfig 的全部位。
+     *
+     * 只允许这 9 个受信任交互位；不在表里的位（ROTATES_WITH_CONTENT、
+     * DESTROY_CONTENT_ON_REMOVAL 等）必须在反射 setFlags 前被拒绝。
+     */
+    const val ALLOWED_VIRTUAL_DISPLAY_FLAGS: Int =
+        VD_FLAG_PUBLIC or
+            VD_FLAG_OWN_CONTENT_ONLY or
+            VD_FLAG_SUPPORTS_TOUCH or
+            VD_FLAG_TRUSTED or
+            VD_FLAG_OWN_DISPLAY_GROUP or
+            VD_FLAG_ALWAYS_UNLOCKED or
+            VD_FLAG_TOUCH_FEEDBACK_DISABLED or
+            VD_FLAG_OWN_FOCUS or
+            VD_FLAG_STEAL_TOP_FOCUS_DISABLED
+
+    fun isAllowedVirtualDisplayFlags(flags: Int): Boolean =
+        flags != 0 && flags and ALLOWED_VIRTUAL_DISPLAY_FLAGS == flags
+
     // ---- Display.getFlags() 返回的 DISPLAY_FLAG_*（注意数值与上面不同） ----
     const val DISPLAY_FLAG_TRUSTED = 0x1 shl 7
     const val DISPLAY_FLAG_OWN_FOCUS = 0x1 shl 11

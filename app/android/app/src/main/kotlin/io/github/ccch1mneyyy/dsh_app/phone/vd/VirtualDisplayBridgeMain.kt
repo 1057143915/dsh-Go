@@ -730,6 +730,17 @@ internal object VirtualDisplayBridgeMain {
                 1
             )
         }
+        if (!VdContract.isAllowedVirtualDisplayFlags(VdContract.TRUSTED_INTERACTIVE_FLAGS)) {
+            throw ReflectedFailure(
+                "INVALID_DISPLAY_FLAGS",
+                "virtual-display-config",
+                "VirtualDisplayConfig flags contain an unsupported bit: 0x" +
+                    Integer.toHexString(VdContract.TRUSTED_INTERACTIVE_FLAGS),
+                "android.hardware.display.VirtualDisplayConfig\$Builder",
+                "setFlags",
+                1
+            )
+        }
         try {
             builderClass.getMethod("setFlags", Int::class.javaPrimitiveType)
                 .invoke(builder, VdContract.TRUSTED_INTERACTIVE_FLAGS)
