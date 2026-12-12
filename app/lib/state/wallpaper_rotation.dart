@@ -6,18 +6,40 @@
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent, PointerMoveEvent;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../wallpaper/wallpaper_pool.dart';
 import 'wallpaper_state.dart';
 
+/// 「手在动」的门：手指按下或滑动之后的一小段内算忙，这期间不换壁纸 ——
+/// 免得一次烘焙正好压在你正滑动的帧上。手指抬起后滑行还会有余势，所以留了余量。
+abstract final class WallpaperTouchGate {
+  static DateTime? _last;
+  static const hold = Duration(milliseconds: 800);
+
+  static void note() => _last = DateTime.now();
+
+  static bool get busy {
+    final at = _last;
+    return at != null && DateTime.now().difference(at) < hold;
+  }
+}
+
 /// 由 [DshApp] 持有：设置变了调 [sync]，前后台切换调 [setForeground]，当前会话变了调
 /// [onSessionChanged]。
 class WallpaperRotationOwner {
-  WallpaperRotationOwner(this._ref);
+  WallpaperRotationOwner(this._ref) {
+    // 全局指针路由：不碰任何 widget 树，按下/滑动都能收到。
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+  }
 
   final Ref _ref;
+
+  void _onPointer(PointerEvent event) {
+    if (event is PointerDownEvent || event is PointerMoveEvent) WallpaperTouchGate.note();
+  }
 
   Timer? _timer;
 
@@ -66,8 +88,16 @@ class WallpaperRotationOwner {
   /// 输入法的动画、聊天页重建抢同一帧，是「开合键盘时掉帧」最容易撞上的组合。
   /// 让一拍就够 —— 下一拍（池的间隔）会照常换。
   Future<void> _rotate() async {
-    if (_imeOpen()) return;
-    await _ref.read(customWallpaperProvider.notifier).rotate();
+    // 键盘弹着、或者手正在按/滑，都让过这一拍；下一拍照常换。
+    if (_imeOpen() || WallpaperTouchGate.busy) return;
+    final notifier = _ref.read(customWallpaperProvider.notifier);
+    final changed = await notifier.rotate();
+    if (!changed) return;
+    // 换完再预烘焙下一张：等这一帧画完，且确认手已经离开屏幕。
+    Timer(const Duration(milliseconds: 800), () {
+      if (_imeOpen() || WallpaperTouchGate.busy) return;
+      unawaited(notifier.prepareNext());
+    });
   }
 
   static bool _imeOpen() {
@@ -82,6 +112,7 @@ class WallpaperRotationOwner {
   void dispose() {
     _timer?.cancel();
     _timer = null;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
   }
 }
 

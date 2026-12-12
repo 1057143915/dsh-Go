@@ -18,6 +18,58 @@ export '../wallpaper/wallpaper_import.dart' show LaunchImportProblem;
 
 final wallpaperImportProvider = Provider<WallpaperImport>((ref) => WallpaperImport());
 
+/// 预烘焙：把池里「下一张」提前解出来烘焙好，轮换时直接上屏，不再当场烘焙。
+///
+/// 只在「直接用原图」那条路有效：拷副本那条路每次换图都会生成新的副本路径，
+/// 键对不上就会自然回落成当场烘焙，不会出错。
+abstract final class WallpaperPrebake {
+  static const _max = 2;
+  static final _images = <String, ui.Image>{};
+
+  static String keyOf(CustomWallpaper w, WallpaperFrame frame) => [
+    w.path,
+    w.width,
+    w.height,
+    w.contain,
+    w.guard.name,
+    w.darken,
+    w.blur,
+    w.lighten,
+    w.dim,
+    w.play,
+    w.video,
+    frame.size.width,
+    frame.size.height,
+    frame.pixelRatio,
+    frame.look.hashCode,
+    frame.top,
+    frame.bottom,
+    frame.lightweight,
+    frame.motion,
+  ].join('|');
+
+  /// 取走（所有权转移给调用方）。
+  static ui.Image? take(String key) => _images.remove(key);
+
+  static void put(String key, ui.Image image) {
+    _images.remove(key)?.dispose();
+    _images[key] = image;
+    while (_images.length > _max) {
+      _images.remove(_images.keys.first)?.dispose();
+    }
+  }
+
+  static void clear() {
+    for (final image in _images.values) {
+      image.dispose();
+    }
+    _images.clear();
+  }
+}
+
+/// 最近一次烘焙用的画面参数：backdrop 每次 build 更新，预烘焙照着它烘。
+WallpaperFrame? lastWallpaperFrame;
+
 /// Bakes for the backdrop and the settings' small phones; keeps the last decoded picture.
 final wallpaperRendererProvider = Provider<WallpaperRenderer>((ref) {
   final renderer = WallpaperRenderer();
@@ -42,6 +94,7 @@ class CustomWallpaperController extends AsyncNotifier<CustomWallpaper?> {
 
   /// 正在换另一张：同一时刻只解一张，换图期间不叠加。
   bool _rotating = false;
+  bool _preparing = false;
 
   /// 这次启动已经换过一次（launch 那一档只认第一次）。
   bool _rotatedAtLaunch = false;
@@ -254,6 +307,51 @@ class CustomWallpaperController extends AsyncNotifier<CustomWallpaper?> {
     }
   }
 
+  /// 预烘焙下一张：从洗牌袋里取出「下一张」（不消费），直接用原图那条路解出来、
+  /// 按当前池的观感烘焙好，放进 [WallpaperPrebake]。轮换时 provider 直接命中，零等待。
+  ///
+  /// 拷副本那条路不预烘焙：每次换图会生成新的副本路径，键对不上，做了也没用。
+  Future<void> prepareNext() async {
+    final frame = lastWallpaperFrame;
+    if (frame == null || _preparing || _rotating) return;
+    final pool = await ref.read(wallpaperPoolProvider.future);
+    if (pool.directory.isEmpty || !pool.direct) return;
+    _preparing = true;
+    ui.Image? baked;
+    try {
+      var images = await WallpaperPool.allImages(pool.directory);
+      if (pool.onlyFavorites && pool.favorites.isNotEmpty) {
+        images = images.where(pool.favorites.contains).toList();
+      }
+      final (path, _) = WallpaperPool.next(images, pool.queue, pool.last);
+      if (path == null) return;
+      final (wallpaper, _) = await _adoptDirect(path);
+      if (wallpaper == null) return;
+      final prepared = wallpaper.copyWith(
+        guard: pool.guard,
+        contain: pool.contain,
+        darken: pool.darken,
+        blur: pool.blur ?? wallpaper.blur,
+        lighten: pool.lighten ?? wallpaper.lighten,
+        dim: pool.dim ?? wallpaper.dim,
+      );
+      final lightweight = ref.read(performanceDefaultsProvider.select((p) => p.lightweight));
+      final on = frame.copyWith(lightweight: lightweight);
+      baked = await ref.read(wallpaperRendererProvider).bake(
+        prepared.copyWith(volume: 0),
+        on,
+        moving: on.plays(prepared),
+      );
+      if (baked == null) return;
+      WallpaperPrebake.put(WallpaperPrebake.keyOf(prepared, on), baked);
+      baked = null; // 所有权交给缓存
+    } catch (_) {
+      baked?.dispose();
+    } finally {
+      _preparing = false;
+    }
+  }
+
   /// 池里的一张图走原有的导入（拷贝、认类型、取边缘色、保留观感）。
   Future<(CustomWallpaper?, LaunchImportProblem?)> _adopt(String path, CustomWallpaper? previous) async {
     try {
@@ -292,6 +390,17 @@ final wallpaperImageProvider = FutureProvider.autoDispose.family<ui.Image?, Wall
   if (wallpaper == null || !wallpaper.on) return null;
   final lightweight = ref.watch(performanceDefaultsProvider.select((p) => p.lightweight));
   final on = frame.copyWith(lightweight: lightweight);
+  // 预烘焙命中：换图瞬间零等待。
+  final key = WallpaperPrebake.keyOf(wallpaper, on);
+  final hit = WallpaperPrebake.take(key);
+  if (hit != null) {
+    if (!ref.mounted) {
+      hit.dispose();
+      return null;
+    }
+    ref.onDispose(hit.dispose);
+    return hit;
+  }
   final image = await ref.read(wallpaperRendererProvider).bake(wallpaper, on, moving: on.plays(wallpaper));
   if (!ref.mounted) {
     image?.dispose();

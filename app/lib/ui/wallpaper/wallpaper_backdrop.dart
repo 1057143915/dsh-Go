@@ -169,6 +169,8 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
   @override
   Widget build(BuildContext context) {
     final frame = WallpaperBackdrop.frameOf(context);
+    // 预烘焙照这个画面参数烘；每次 build 刷新一次，代价就是一个赋值。
+    lastWallpaperFrame = frame;
     final lightweight = ref.watch(performanceDefaultsProvider.select((p) => p.lightweight));
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final stored = highContrast || widget.scene ? null : ref.watch(customWallpaperProvider).value;

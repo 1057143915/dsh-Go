@@ -261,7 +261,7 @@ class WallpaperPool {
   /// 列目录的结果缓存：同一文件夹 30 秒内不重复遍历。切换聊天框时每次都走一遍文件系统
   /// 会让界面掉帧（几千张图就是几千次 stat），缓存 + 后台 isolate 之后切屏不卡。
   static final Map<String, (DateTime, List<String>)> _cache = {};
-  static const _cacheTtl = Duration(seconds: 30);
+  static const _cacheTtl = Duration(seconds: 90);
 
   /// 缓存最多留这么多条（每个文件夹一条），免得换过很多目录后一直堆着。
   static const _cacheLimit = 8;
