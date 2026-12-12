@@ -145,8 +145,8 @@ class VdPreviewView(context: Context) : View(context) {
     private fun mapPoint(x: Float, y: Float): Pair<Int, Int>? {
         if (dest.isEmpty() || displayWidth <= 0 || displayHeight <= 0) return null
         if (x < dest.left || x > dest.right || y < dest.top || y > dest.bottom) return null
-        val px = ((x - dest.left) / dest.width * displayWidth).toInt().coerceIn(0, displayWidth - 1)
-        val py = ((y - dest.top) / dest.height * displayHeight).toInt().coerceIn(0, displayHeight - 1)
+        val px = ((x - dest.left) / dest.width() * displayWidth).toInt().coerceIn(0, displayWidth - 1)
+        val py = ((y - dest.top) / dest.height() * displayHeight).toInt().coerceIn(0, displayHeight - 1)
         return px to py
     }
 
