@@ -6,7 +6,7 @@
 
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent, PointerMoveEvent;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent, PointerEvent, PointerMoveEvent;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
