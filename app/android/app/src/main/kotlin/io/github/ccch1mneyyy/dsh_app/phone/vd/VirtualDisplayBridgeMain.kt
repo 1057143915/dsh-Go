@@ -75,6 +75,10 @@ internal object VirtualDisplayBridgeMain {
                     emit(RESULT_PREFIX, moveTaskToMain(request))
                     exitProcess(0)
                 }
+                "move_task_to_display" -> {
+                    emit(RESULT_PREFIX, moveTaskToDisplay(request))
+                    exitProcess(0)
+                }
                 else -> {
                     emitFailure("UNKNOWN_ACTION", "dispatch", "action=${request.optString("action")}")
                     exitProcess(1)
@@ -828,7 +832,20 @@ internal object VirtualDisplayBridgeMain {
      * 把副屏里的 RootTask 原位移到物理主屏（DEFAULT_DISPLAY），用于收银台、验证码、
      * 安全窗口这类必须让用户亲自看的场合。必须由 uid 0 进程调用。
      */
-    private fun moveTaskToMain(request: JSONObject): JSONObject {
+    private fun moveTaskToMain(request: JSONObject): JSONObject =
+        moveTaskToDisplayInternal(request, Display.DEFAULT_DISPLAY)
+
+    /**
+     * Android 16 的 SafeActivityOptions 会以 ADD_TRUSTED_DISPLAY 权限拒绝 am start --display。
+     * 这里保留给 DisplayOps 的最后兜底：先在主屏启动，再把 RootTask 搬到目标副屏。
+     */
+    private fun moveTaskToDisplay(request: JSONObject): JSONObject =
+        moveTaskToDisplayInternal(
+            request,
+            request.optInt("target_display_id", Display.DEFAULT_DISPLAY)
+        )
+
+    private fun moveTaskToDisplayInternal(request: JSONObject, targetDisplayId: Int): JSONObject {
         val displayId = request.optInt("display_id", Display.INVALID_DISPLAY)
         val targetPackage = request.optString("package_name").trim()
         val atmClass = try {
@@ -890,7 +907,7 @@ internal object VirtualDisplayBridgeMain {
             .put("task_id", matchedTaskId)
 
         val moved = runCatching {
-            moveMethod.invoke(service, matchedTaskId, Display.DEFAULT_DISPLAY) as? Boolean
+            moveMethod.invoke(service, matchedTaskId, targetDisplayId) as? Boolean
         }.getOrNull()
         val focusMethod = serviceClass.methods.firstOrNull {
             it.name == "setFocusedRootTask" && it.parameterCount == 1
@@ -900,7 +917,7 @@ internal object VirtualDisplayBridgeMain {
             .put("ok", moved != false)
             .put("code", if (moved == false) "MOVE_FAILED" else "OK")
             .put("task_id", matchedTaskId)
-            .put("target_display_id", Display.DEFAULT_DISPLAY)
+            .put("target_display_id", targetDisplayId)
     }
 
     private fun readIntField(target: Any, name: String, fallback: Int): Int {

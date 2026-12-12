@@ -49,7 +49,8 @@ object DisplayOps {
                 return true
             }
         }
-        return launchWithActivityOptions(context, displayId, intent)
+        if (launchWithActivityOptions(context, displayId, intent)) return true
+        return launchOnMainThenMove(context, displayId, intent)
     }
 
     /**
@@ -64,7 +65,12 @@ object DisplayOps {
         if (rootExec("am start --user $userId --display $displayId -a android.intent.action.VIEW -d " + VirtualDisplayHost.shellQuote(trimmed))) {
             return true
         }
-        return launchWithActivityOptions(
+        if (launchWithActivityOptions(
+            context,
+            displayId,
+            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        )) return true
+        return launchOnMainThenMove(
             context,
             displayId,
             Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
@@ -85,6 +91,47 @@ object DisplayOps {
             true
         }.getOrDefault(false)
     }
+
+    /**
+     * 最后兜底：Android 16 的 SafeActivityOptions 会因为缺少 ADD_TRUSTED_DISPLAY 拒绝
+     * `am start --display` 与 setLaunchDisplayId。先在主屏正常启动，再用 root app_process
+     * 调 IActivityTaskManager.moveRootTaskToDisplay(taskId, targetDisplayId)。
+     *
+     * 主路线仍是上面的 am start --display；这条只在两条标准路径都失败时执行。
+     */
+    private fun launchOnMainThenMove(context: Context, displayId: Int, intent: Intent): Boolean {
+        val packageName = intent.component?.packageName ?: runCatching {
+            context.packageManager.resolveActivity(
+                Intent(intent),
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName
+        }.getOrNull() ?: return false
+        val started = runCatching {
+            context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!started) return false
+        repeat(5) {
+            if (moveTaskToDisplay(context, 0, displayId, packageName)) return true
+            runCatching { Thread.sleep(400L) }
+        }
+        return false
+    }
+
+    /** 通用 task 搬屏，供 launchOnMainThenMove 使用；moveToMainDisplay 仍是固定的 0 目标。 */
+    private fun moveTaskToDisplay(
+        context: Context,
+        sourceDisplayId: Int,
+        targetDisplayId: Int,
+        packageName: String
+    ): Boolean = runBridge(
+        context,
+        JSONObject()
+            .put("action", "move_task_to_display")
+            .put("display_id", sourceDisplayId)
+            .put("target_display_id", targetDisplayId)
+            .put("package_name", packageName)
+    )?.optBoolean("ok") == true
 
     // ------------------------------------------------------------ root 注入
 
