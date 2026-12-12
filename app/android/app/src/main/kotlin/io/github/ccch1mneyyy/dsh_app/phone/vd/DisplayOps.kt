@@ -46,7 +46,12 @@ object DisplayOps {
         if (!component.isNullOrBlank()) {
             val userId = Process.myUid() / 100000
             if (rootExec("am start --user $userId --display $displayId -n " + VirtualDisplayHost.shellQuote(component))) {
-                return true
+                // am start 返回 0 只代表 ActivityManager 接受了 Intent，不代表窗口真的落到了
+                // 目标 display；Android 16 上必须回读 Display #N 的实际 Window。
+                repeat(4) {
+                    if (hasWindowOnDisplay(displayId)) return true
+                    runCatching { Thread.sleep(250L) }
+                }
             }
         }
         if (launchWithActivityOptions(context, displayId, intent)) return true
@@ -56,25 +61,60 @@ object DisplayOps {
     /**
      * 在副屏打开网页：优先 root 的 `am start -a VIEW -d <url>`；失败才回退
      * ActivityOptions.setLaunchDisplayId。URL 只走独立参数，不拼进组件名。
+     *
+     * 不能发裸的隐式 VIEW：这台 ROM 上裸 VIEW 会打开「默认浏览器应用」选择页
+     * （com.android.intentresolver/.ChooserActivity），am 仍然返回 0，但目标
+     * display 没有窗口。这里先解析已安装的浏览器包并显式带 -p，再用
+     * hasWindowOnDisplay 回读，绝不把 chooser 当成成功。
      */
     fun launchUrlOnVirtualDisplay(context: Context, displayId: Int, url: String): Boolean {
         if (!VdContract.isVirtual(displayId)) return false
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
+        val uri = Uri.parse(trimmed)
         val userId = Process.myUid() / 100000
-        if (rootExec("am start --user $userId --display $displayId -a android.intent.action.VIEW -d " + VirtualDisplayHost.shellQuote(trimmed))) {
-            return true
+        val packageName = resolveViewPackage(context, uri)
+        val base = "am start --user $userId --display $displayId -a android.intent.action.VIEW -d " +
+            VirtualDisplayHost.shellQuote(trimmed)
+        val command = if (packageName.isNullOrBlank()) base else base + " -p " + VirtualDisplayHost.shellQuote(packageName)
+        if (rootExec(command)) {
+            repeat(4) {
+                if (hasWindowOnDisplay(displayId)) return true
+                runCatching { Thread.sleep(250L) }
+            }
         }
-        if (launchWithActivityOptions(
-            context,
-            displayId,
-            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
-        )) return true
-        return launchOnMainThenMove(
-            context,
-            displayId,
-            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+        if (!packageName.isNullOrBlank()) viewIntent.setPackage(packageName)
+        if (launchWithActivityOptions(context, displayId, viewIntent)) return true
+        return launchOnMainThenMove(context, displayId, viewIntent)
+    }
+
+    /**
+     * URL 的 VIEW Intent 在本机没有稳定默认浏览器：优先用已知可用且已安装的浏览器，
+     * 否则让 PackageManager 给出候选。只返回真实包名，不返回 chooser。
+     */
+    private fun resolveViewPackage(context: Context, uri: Uri): String? {
+        val preferred = listOf(
+            "net.quetta.browser",
+            "mark.via",
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "com.microsoft.emmx"
         )
+        for (packageName in preferred) {
+            val installed = runCatching {
+                context.packageManager.getPackageInfo(packageName, 0)
+                true
+            }.getOrDefault(false)
+            if (installed) return packageName
+        }
+        val query = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_DEFAULT)
+        return runCatching {
+            context.packageManager.queryIntentActivities(query, 0)
+                .asSequence()
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull { it != "com.android.intentresolver" }
+        }.getOrNull()
     }
 
     private fun launchWithActivityOptions(context: Context, displayId: Int, intent: Intent): Boolean {
