@@ -18,12 +18,19 @@ import kotlin.math.min
  *
  * 这块 View 不自己调 createVirtualDisplay，也不把触摸直接塞给 Surface；
  * 虚拟屏没有物理触摸设备，必须由 DisplayOps 用 `input -d` 注入。
+ *
+ * 拖动必须按真实手指过程发送：第一次移动超过阈值时先补发 DOWN，
+ * 之后每个 MOVE 实时发送，最后发 UP/CANCEL。不能等抬手后压成一次 swipe，
+ * 否则滑动验证码只会看到一个突然的直线手势。
  */
 class VdPreviewView(context: Context) : View(context) {
 
     interface Listener {
         fun onTap(x: Int, y: Int)
-        fun onSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int)
+        fun onTouchDown(x: Int, y: Int)
+        fun onTouchMove(x: Int, y: Int)
+        fun onTouchUp(x: Int, y: Int)
+        fun onTouchCancel()
         fun onInteraction()
     }
 
@@ -38,6 +45,7 @@ class VdPreviewView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
     private var downAt = 0L
+    private var dragging = false
 
     var listener: Listener? = null
 
@@ -102,35 +110,61 @@ class VdPreviewView(context: Context) : View(context) {
                 lastX = event.x
                 lastY = event.y
                 downAt = event.eventTime
+                dragging = false
+                // 拖动期间父容器不能把事件截走，否则验证码只收到半段手势。
+                parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 lastX = event.x
                 lastY = event.y
+                if (!dragging) {
+                    if (hypot(lastX - downX, lastY - downY) > touchSlop) {
+                        val start = mapPoint(downX, downY)
+                        if (start != null) {
+                            dragging = true
+                            listener?.onTouchDown(start.first, start.second)
+                            mapPoint(lastX, lastY, clamp = true)?.let {
+                                listener?.onTouchMove(it.first, it.second)
+                            }
+                        }
+                    }
+                } else {
+                    mapPoint(lastX, lastY, clamp = true)?.let {
+                        listener?.onTouchMove(it.first, it.second)
+                    }
+                }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 lastX = event.x
                 lastY = event.y
-                val dx = lastX - downX
-                val dy = lastY - downY
                 val listener = listener ?: return true
-                if (hypot(dx, dy) <= touchSlop) {
-                    mapPoint(downX, downY)?.let { listener.onTap(it.first, it.second) }
+                if (dragging) {
+                    mapPoint(lastX, lastY, clamp = true)?.let {
+                        listener.onTouchUp(it.first, it.second)
+                    }
+                } else if (event.eventTime - downAt <= 500L) {
+                    // 短按仍走原来的 tap 路径，避免拖动事件流破坏普通点击。
+                    mapPoint(downX, downY)?.let {
+                        listener.onTap(it.first, it.second)
+                    }
                 } else {
-                    val a = mapPoint(downX, downY)
-                    val b = mapPoint(lastX, lastY)
-                    if (a != null && b != null) {
-                        val duration = (event.eventTime - downAt).toInt().coerceIn(80, 1200)
-                        listener.onSwipe(a.first, a.second, b.first, b.second, duration)
+                    // 长按没有移动：补成一次按住/抬起，不伪造点击。
+                    mapPoint(downX, downY)?.let {
+                        listener.onTouchDown(it.first, it.second)
+                        listener.onTouchUp(it.first, it.second)
                     }
                 }
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
                 performClick()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                downX = 0f
-                downY = 0f
+                if (dragging) listener?.onTouchCancel()
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
         }
@@ -142,11 +176,17 @@ class VdPreviewView(context: Context) : View(context) {
         return true
     }
 
-    private fun mapPoint(x: Float, y: Float): Pair<Int, Int>? {
+    /**
+     * 把预览坐标换算成副屏像素。普通按下必须落在画面区域内才有效；
+     * 移动/抬起用 clamp，手指滑出预览框时仍按最近边缘继续，不能丢最后一段。
+     */
+    private fun mapPoint(x: Float, y: Float, clamp: Boolean = false): Pair<Int, Int>? {
         if (dest.isEmpty() || displayWidth <= 0 || displayHeight <= 0) return null
-        if (x < dest.left || x > dest.right || y < dest.top || y > dest.bottom) return null
-        val px = ((x - dest.left) / dest.width() * displayWidth).toInt().coerceIn(0, displayWidth - 1)
-        val py = ((y - dest.top) / dest.height() * displayHeight).toInt().coerceIn(0, displayHeight - 1)
+        if (!clamp && (x < dest.left || x > dest.right || y < dest.top || y > dest.bottom)) return null
+        val cx = x.coerceIn(dest.left, dest.right)
+        val cy = y.coerceIn(dest.top, dest.bottom)
+        val px = ((cx - dest.left) / dest.width() * displayWidth).toInt().coerceIn(0, displayWidth - 1)
+        val py = ((cy - dest.top) / dest.height() * displayHeight).toInt().coerceIn(0, displayHeight - 1)
         return px to py
     }
 

@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone.vd
 
+import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.text.InputType
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
@@ -17,9 +20,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * 主进程里的副屏悬浮层。
@@ -51,9 +57,11 @@ class VdOverlayWindow(
     private var frameThread: HandlerThread? = null
     private var frameHandler: Handler? = null
     private var panelVisible = false
+    private var panelFullScreen = false
     private var creating = false
     private var launchedForSession = false
     private var idleRelease: Runnable? = null
+    private var touchSession: DisplayOps.TouchSession? = null
 
     private var bubbleDownRawX = 0f
     private var bubbleDownRawY = 0f
@@ -116,6 +124,7 @@ class VdOverlayWindow(
         if (!alive.get() && !started) return
         alive.set(false)
         started = false
+        closeTouchSession()
         idleRelease?.let { main.removeCallbacks(it) }
         idleRelease = null
         stopFramePump()
@@ -256,6 +265,11 @@ class VdOverlayWindow(
                 onMinimize = { closePanel() },
                 onRetry = { ensureSession() },
                 onOpenUrl = { launchConfiguredUrl(force = true) },
+                onScreenshot = { captureScreenshot() },
+                onWindows = { probeWindows() },
+                onFullScreen = { togglePanelFullScreen() },
+                onSendText = { sendTextToDisplay(it) },
+                onPaste = { pasteClipboardToDisplay() },
                 onStop = {
                     stop()
                     onStopRequested()
@@ -269,11 +283,28 @@ class VdOverlayWindow(
                         }, "vd-overlay-tap").start()
                     }
 
-                    override fun onSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
+                    override fun onTouchDown(x: Int, y: Int) {
                         resetIdleRelease()
-                        Thread({
-                            DisplayOps.swipeOnDisplay(displayId, x1, y1, x2, y2, durationMs)
-                        }, "vd-overlay-swipe").start()
+                        closeTouchSession()
+                        touchSession = DisplayOps.startTouchSession(displayId)?.also { it.down(x, y) }
+                    }
+
+                    override fun onTouchMove(x: Int, y: Int) {
+                        resetIdleRelease()
+                        touchSession?.move(x, y)
+                    }
+
+                    override fun onTouchUp(x: Int, y: Int) {
+                        resetIdleRelease()
+                        touchSession?.up(x, y)
+                        touchSession?.close()
+                        touchSession = null
+                    }
+
+                    override fun onTouchCancel() {
+                        touchSession?.cancel()
+                        touchSession?.close()
+                        touchSession = null
                     }
 
                     override fun onInteraction() {
@@ -298,16 +329,142 @@ class VdOverlayWindow(
             ensureSession()
         } else {
             current.setDisplaySize(session!!.width, session!!.height)
-            current.setStatus("副屏 $displayId 已连接")
+            current.setStatus(sessionStatus(session!!))
             startFramePump()
         }
     }
 
+    private fun sessionStatus(value: VirtualDisplayHost.Session): String {
+        val check = value.selfCheck
+        val flags = check?.displayFlagsHex ?: "?"
+        val ime = check?.imePolicyActual?.toString() ?: "?"
+        return "副屏 ${value.displayId} 已连接 · flags=$flags · IME=$ime"
+    }
+
+    /** 面板“截图”：优先 ImageReader 最新帧，无帧才走 AccessibilityService.takeScreenshot(displayId)。 */
+    private fun captureScreenshot() {
+        val current = session ?: return
+        val id = current.displayId
+        panel?.setStatus("正在截图 $id…")
+        Thread({
+            val bitmap = runCatching {
+                val service = PhoneA11yService.instance
+                if (service != null) {
+                    DisplayOps.screenshotOnDisplay(service, id)
+                } else {
+                    current.captureLatestFrame(800L)
+                }
+            }.getOrNull()
+            val path = bitmap?.let { saveScreenshot(it) }
+            main.post {
+                if (alive.get()) {
+                    panel?.setStatus(
+                        if (path != null) "截图已保存：$path"
+                        else "截图失败：ImageReader 无帧且无障碍不可用"
+                    )
+                }
+            }
+        }, "vd-overlay-screenshot").start()
+    }
+
+    private fun saveScreenshot(bitmap: Bitmap): String? = runCatching {
+        val dir = appContext.getExternalFilesDir("vd-screenshots") ?: appContext.filesDir
+        dir.mkdirs()
+        val file = File(dir, "vd-${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.absolutePath
+    }.onFailure { Log.w(TAG, "screenshot save failed", it) }
+        .getOrNull()
+        .also { bitmap.recycle() }
+
+    /** 面板“窗口”：走 AccessibilityService.getWindowsOnAllDisplays(displayId)，显示窗口数与顶层包名。 */
+    private fun probeWindows() {
+        val current = session ?: return
+        val service = PhoneA11yService.instance
+        if (service == null) {
+            panel?.setStatus("窗口读取失败：无障碍服务未连接")
+            return
+        }
+        panel?.setStatus("正在读取窗口…")
+        Thread({
+            val result = runCatching {
+                DisplayOps.observeOnDisplay(service, current.displayId)
+            }.getOrNull()
+            val packageName = runCatching {
+                result?.active?.root?.packageName?.toString()
+            }.getOrNull()
+            main.post {
+                if (alive.get()) {
+                    panel?.setStatus(
+                        if (result == null) "窗口读取失败"
+                        else "窗口 ${result.windows.size} 个 · 顶层 ${packageName ?: "未知"}"
+                    )
+                }
+            }
+        }, "vd-overlay-windows").start()
+    }
+
+    private fun closeTouchSession() {
+        touchSession?.cancel()
+        touchSession?.close()
+        touchSession = null
+    }
+
+    private fun sendTextToDisplay(text: String) {
+        if (text.isEmpty()) {
+            panel?.setStatus("先输入要发送的文字")
+            return
+        }
+        val id = displayId
+        if (id == 0) {
+            panel?.setStatus("副屏还没准备好")
+            return
+        }
+        panel?.setStatus("正在发送文字…")
+        Thread({
+            val ok = DisplayOps.textOrPasteOnDisplay(appContext, id, text)
+            main.post {
+                if (alive.get()) {
+                    panel?.setStatus(
+                        if (ok) "已发送文字（${text.length} 字）"
+                        else "发送失败：请先在副屏里点中输入框"
+                    )
+                }
+            }
+        }, "vd-overlay-text").start()
+    }
+
+    private fun pasteClipboardToDisplay() {
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(appContext)?.toString().orEmpty()
+        if (text.isEmpty()) {
+            panel?.setStatus("剪贴板为空")
+            return
+        }
+        sendTextToDisplay(text)
+    }
+
+    private fun togglePanelFullScreen() {
+        val current = panel ?: return
+        val params = panelParams ?: return
+        panelFullScreen = !panelFullScreen
+        updatePanelSize(session)
+        runCatching { windowManager?.updateViewLayout(current, params) }
+            .onFailure { Log.w(TAG, "panel fullscreen failed", it) }
+        current.setStatus(if (panelFullScreen) "全屏预览：可直接拖动验证码" else "已退出全屏")
+    }
+
     private fun closePanel() {
+        // “收起”只隐藏预览面板，副屏和其中的任务继续运行；释放只能走“停止”或服务销毁。
+        closeTouchSession()
+        if (panelFullScreen) {
+            panelFullScreen = false
+            updatePanelSize(session)
+        }
         panelVisible = false
         panel?.visibility = View.GONE
         stopFramePump()
-        scheduleRelease()
+        resetIdleRelease()
     }
 
     private fun ensureSession() {
@@ -336,7 +493,7 @@ class VdOverlayWindow(
                 launchedForSession = false
                 panel?.setDisplaySize(newSession.width, newSession.height)
                 updatePanelSize(newSession)
-                panel?.setStatus("副屏 $displayId 已连接")
+                panel?.setStatus(sessionStatus(newSession))
                 startFramePump()
                 resetIdleRelease()
                 launchConfiguredUrl(force = false)
@@ -355,9 +512,10 @@ class VdOverlayWindow(
             val opened = DisplayOps.launchUrlOnVirtualDisplay(appContext, id, url)
             main.post {
                 if (alive.get()) {
+                    val base = session?.let { sessionStatus(it) } ?: "副屏 $id 已连接"
                     panel?.setStatus(
-                        if (opened) "副屏 $id 已连接 · 已打开网页"
-                        else "副屏 $id 已连接 · 网页启动失败，可点「网页」重试"
+                        if (opened) "$base · 已打开网页"
+                        else "$base · 网页启动失败，可点「网页」重试"
                     )
                 }
             }
@@ -394,23 +552,9 @@ class VdOverlayWindow(
     }
 
     private fun resetIdleRelease() {
+        // 悬浮标/面板收起后不自动释放副屏；任务可能正在副屏后台运行。显式“停止”才 release。
         idleRelease?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!alive.get() || panelVisible) return@Runnable
-            if (session != null) {
-                runCatching { VirtualDisplayHost.release() }
-                session = null
-                displayId = 0
-                panel?.setFramePlaceholder()
-                panel?.setStatus("副屏已释放，点悬浮标重新打开")
-            }
-        }
-        idleRelease = runnable
-        main.postDelayed(runnable, IDLE_RELEASE_MS)
-    }
-
-    private fun scheduleRelease() {
-        resetIdleRelease()
+        idleRelease = null
     }
 
     private fun panelLayoutParams(context: Context): WindowManager.LayoutParams {
@@ -425,8 +569,7 @@ class VdOverlayWindow(
             width,
             height,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -437,20 +580,27 @@ class VdOverlayWindow(
         }
     }
 
-    private fun updatePanelSize(active: VirtualDisplayHost.Session) {
+    private fun updatePanelSize(active: VirtualDisplayHost.Session?) {
         val context = windowContext ?: return
         val params = panelParams ?: return
         val metrics = displayMetrics()
-        val width = minOf(metrics.widthPixels - context.vdDp(24), context.vdDp(360))
-            .coerceAtLeast(context.vdDp(240))
-        val height = minOf(
-            (width.toFloat() * active.height / active.width).toInt(),
-            metrics.heightPixels - context.vdDp(140)
-        ).coerceAtLeast(context.vdDp(320))
-        params.width = width
-        params.height = height
-        params.x = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
-        params.y = ((metrics.heightPixels - height) / 2).coerceAtLeast(0)
+        if (panelFullScreen) {
+            params.width = metrics.widthPixels
+            params.height = metrics.heightPixels
+            params.x = 0
+            params.y = 0
+        } else if (active != null) {
+            val width = minOf(metrics.widthPixels - context.vdDp(24), context.vdDp(360))
+                .coerceAtLeast(context.vdDp(240))
+            val height = minOf(
+                (width.toFloat() * active.height / active.width).toInt(),
+                metrics.heightPixels - context.vdDp(140)
+            ).coerceAtLeast(context.vdDp(320))
+            params.width = width
+            params.height = height
+            params.x = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
+            params.y = ((metrics.heightPixels - height) / 2).coerceAtLeast(0)
+        }
         panel?.let {
             if (it.parent != null) {
                 runCatching { windowManager?.updateViewLayout(it, params) }
@@ -481,7 +631,6 @@ class VdOverlayWindow(
 
     companion object {
         private const val TAG = "VdOverlayWindow"
-        private const val IDLE_RELEASE_MS = 5 * 60 * 1000L
     }
 }
 
@@ -509,12 +658,18 @@ private class VdPanelView(
     private val onMinimize: () -> Unit,
     private val onRetry: () -> Unit,
     private val onOpenUrl: () -> Unit,
+    private val onScreenshot: () -> Unit,
+    private val onWindows: () -> Unit,
+    private val onFullScreen: () -> Unit,
+    private val onSendText: (String) -> Unit,
+    private val onPaste: () -> Unit,
     private val onStop: () -> Unit
 ) : LinearLayout(context) {
 
     val preview: VdPreviewView
     private val titleView: TextView
     private val statusView: TextView
+    private val inputView: EditText
 
     init {
         orientation = VERTICAL
@@ -539,11 +694,17 @@ private class VdPanelView(
         }
         val open = action("网页", onOpenUrl)
         val retry = action("重试", onRetry)
+        val screenshot = action("截图", onScreenshot)
+        val windows = action("窗口", onWindows)
+        val fullscreen = action("全屏", onFullScreen)
         val minimize = action("收起", onMinimize)
         val stop = action("停止", onStop)
         header.addView(titleView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         header.addView(open)
         header.addView(retry)
+        header.addView(screenshot)
+        header.addView(windows)
+        header.addView(fullscreen)
         header.addView(minimize)
         header.addView(stop)
 
@@ -556,9 +717,35 @@ private class VdPanelView(
         preview = VdPreviewView(context).apply {
             setBackgroundColor(Color.BLACK)
         }
+        inputView = EditText(context).apply {
+            hint = "输入文字到副屏（可先复制后粘贴）"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF88919D.toInt())
+            setPadding(context.vdDp(6), context.vdDp(2), context.vdDp(6), context.vdDp(2))
+        }
+        val send = action("发送", {
+            val text = inputView.text.toString()
+            if (text.isNotEmpty()) {
+                onSendText(text)
+                inputView.setText("")
+            }
+        })
+        val paste = action("粘贴", onPaste)
+        val inputBar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.vdDp(6), context.vdDp(2), context.vdDp(6), context.vdDp(2))
+        }
+        inputBar.addView(inputView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        inputBar.addView(send)
+        inputBar.addView(paste)
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(preview, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(inputBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     fun setStatus(value: String) {

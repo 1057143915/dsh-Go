@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone.vd
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +17,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -33,6 +36,71 @@ object DisplayOps {
         val active: AccessibilityWindowInfo?
     )
 
+    // ------------------------------------------------------------ 实时触摸流
+
+    /**
+     * 一个完整的单指手势。所有事件由同一个后台线程串行执行：
+     *   input -d <displayId> motionevent DOWN/MOVE/UP/CANCEL x y
+     * 不把 ACTION_MOVE 压到 ACTION_UP 后一次 swipe，避免验证码滑块只收到半段。
+     */
+    class TouchSession internal constructor(private val displayId: Int) {
+        private val lock = java.lang.Object()
+        private val queue = ArrayDeque<TouchCommand>()
+        @Volatile private var running = true
+        private val worker = Thread({ runLoop() }, "vd-touch-$displayId").apply {
+            isDaemon = true
+            start()
+        }
+
+        fun down(x: Int, y: Int) = enqueue(TouchCommand("DOWN", x, y))
+        fun move(x: Int, y: Int) = enqueue(TouchCommand("MOVE", x, y))
+        fun up(x: Int, y: Int) = enqueue(TouchCommand("UP", x, y))
+        fun cancel() = enqueue(TouchCommand("CANCEL", 0, 0))
+
+        fun close() {
+            synchronized(lock) {
+                if (!running) return
+                queue.addLast(TouchCommand("STOP", 0, 0))
+                lock.notifyAll()
+            }
+        }
+
+        private fun enqueue(command: TouchCommand) {
+            synchronized(lock) {
+                if (!running) return
+                // 高频 MOVE 只保留最新一条，DOWN/UP/CANCEL 永远排在队列里。
+                if (command.action == "MOVE") {
+                    val last = queue.peekLast()
+                    if (last != null && last.action == "MOVE") queue.removeLast()
+                }
+                queue.addLast(command)
+                lock.notifyAll()
+            }
+        }
+
+        private fun runLoop() {
+            while (true) {
+                val command = synchronized(lock) {
+                    while (running && queue.isEmpty()) lock.wait()
+                    if (!running) null else queue.removeFirst()
+                } ?: return
+                if (command.action == "STOP") {
+                    running = false
+                    return
+                }
+                // 只有这里碰到 su/input；UI 线程只负责入队。
+                rootExec("input -d $displayId motionevent ${command.action} ${command.x} ${command.y}")
+            }
+        }
+
+        private data class TouchCommand(val action: String, val x: Int, val y: Int)
+    }
+
+    fun startTouchSession(displayId: Int): TouchSession? {
+        if (!VdContract.isVirtual(displayId)) return null
+        return TouchSession(displayId)
+    }
+
     // -------------------------------------------------------------- 启动到副屏
 
     /**
@@ -46,7 +114,12 @@ object DisplayOps {
         if (!component.isNullOrBlank()) {
             val userId = Process.myUid() / 100000
             if (rootExec("am start --user $userId --display $displayId -n " + VirtualDisplayHost.shellQuote(component))) {
-                return true
+                // am start 返回 0 只代表 ActivityManager 接受了 Intent，不代表窗口真的落到了
+                // 目标 display；Android 16 上必须回读 Display #N 的实际 Window。
+                repeat(4) {
+                    if (hasWindowOnDisplay(displayId)) return true
+                    runCatching { Thread.sleep(250L) }
+                }
             }
         }
         if (launchWithActivityOptions(context, displayId, intent)) return true
@@ -56,25 +129,60 @@ object DisplayOps {
     /**
      * 在副屏打开网页：优先 root 的 `am start -a VIEW -d <url>`；失败才回退
      * ActivityOptions.setLaunchDisplayId。URL 只走独立参数，不拼进组件名。
+     *
+     * 不能发裸的隐式 VIEW：这台 ROM 上裸 VIEW 会打开「默认浏览器应用」选择页
+     * （com.android.intentresolver/.ChooserActivity），am 仍然返回 0，但目标
+     * display 没有窗口。这里先解析已安装的浏览器包并显式带 -p，再用
+     * hasWindowOnDisplay 回读，绝不把 chooser 当成成功。
      */
     fun launchUrlOnVirtualDisplay(context: Context, displayId: Int, url: String): Boolean {
         if (!VdContract.isVirtual(displayId)) return false
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
+        val uri = Uri.parse(trimmed)
         val userId = Process.myUid() / 100000
-        if (rootExec("am start --user $userId --display $displayId -a android.intent.action.VIEW -d " + VirtualDisplayHost.shellQuote(trimmed))) {
-            return true
+        val packageName = resolveViewPackage(context, uri)
+        val base = "am start --user $userId --display $displayId -a android.intent.action.VIEW -d " +
+            VirtualDisplayHost.shellQuote(trimmed)
+        val command = if (packageName.isNullOrBlank()) base else base + " -p " + VirtualDisplayHost.shellQuote(packageName)
+        if (rootExec(command)) {
+            repeat(4) {
+                if (hasWindowOnDisplay(displayId)) return true
+                runCatching { Thread.sleep(250L) }
+            }
         }
-        if (launchWithActivityOptions(
-            context,
-            displayId,
-            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
-        )) return true
-        return launchOnMainThenMove(
-            context,
-            displayId,
-            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+        if (!packageName.isNullOrBlank()) viewIntent.setPackage(packageName)
+        if (launchWithActivityOptions(context, displayId, viewIntent)) return true
+        return launchOnMainThenMove(context, displayId, viewIntent)
+    }
+
+    /**
+     * URL 的 VIEW Intent 在本机没有稳定默认浏览器：优先用已知可用且已安装的浏览器，
+     * 否则让 PackageManager 给出候选。只返回真实包名，不返回 chooser。
+     */
+    private fun resolveViewPackage(context: Context, uri: Uri): String? {
+        val preferred = listOf(
+            "net.quetta.browser",
+            "mark.via",
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "com.microsoft.emmx"
         )
+        for (packageName in preferred) {
+            val installed = runCatching {
+                context.packageManager.getPackageInfo(packageName, 0)
+                true
+            }.getOrDefault(false)
+            if (installed) return packageName
+        }
+        val query = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_DEFAULT)
+        return runCatching {
+            context.packageManager.queryIntentActivities(query, 0)
+                .asSequence()
+                .mapNotNull { it.activityInfo?.packageName }
+                .firstOrNull { it != "com.android.intentresolver" }
+        }.getOrNull()
     }
 
     private fun launchWithActivityOptions(context: Context, displayId: Int, intent: Intent): Boolean {
@@ -185,6 +293,26 @@ object DisplayOps {
     fun textOnDisplay(displayId: Int, text: String): Boolean {
         if (text.any { it.toInt() > 127 || it == ' ' }) return false
         return rootExec("input -d $displayId text " + VirtualDisplayHost.shellQuote(text))
+    }
+
+    /**
+     * 普通 ASCII 用 input text；含空格、中文或其他字符时走系统剪贴板 + PASTE。
+     * 调用前目标输入框必须已经获得焦点；没有焦点时返回 false，不往主屏乱打。
+     */
+    fun textOrPasteOnDisplay(context: Context, displayId: Int, text: String): Boolean {
+        if (text.isEmpty() || !VdContract.isVirtual(displayId)) return false
+        val asciiNoSpace = text.all { it.toInt() in 32..126 } && !text.contains(' ')
+        if (asciiNoSpace) return textOnDisplay(displayId, text)
+        return pasteOnDisplay(context, displayId, text)
+    }
+
+    fun pasteOnDisplay(context: Context, displayId: Int, text: String): Boolean {
+        if (text.isEmpty() || !VdContract.isVirtual(displayId)) return false
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return false
+        clipboard.setPrimaryClip(ClipData.newPlainText("vd", text))
+        // KeyEvent.KEYCODE_PASTE = 279; input 会自动带上当前 display。
+        return rootExec("input -d $displayId keyevent 279")
     }
 
     private fun rootExec(command: String): Boolean = rootExecResult(command).first

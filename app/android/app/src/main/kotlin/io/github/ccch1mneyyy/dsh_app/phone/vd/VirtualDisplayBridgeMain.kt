@@ -907,15 +907,19 @@ internal object VirtualDisplayBridgeMain {
             .put("task_id", matchedTaskId)
 
         val move = runCatching {
-            moveMethod.invoke(service, matchedTaskId, targetDisplayId) as? Boolean
+            val returned = moveMethod.invoke(service, matchedTaskId, targetDisplayId)
+            // Android 16 的 IActivityTaskManager.moveRootTaskToDisplay 是 void 方法，
+            // Method.invoke() 正常返回 null；只有 Boolean false 才是明确的拒绝。
+            if (returned is Boolean && !returned) {
+                error("moveRootTaskToDisplay returned false")
+            }
         }
-        val moved = move.getOrNull()
         val moveError = move.exceptionOrNull()
-        if (moved != true) {
+        if (moveError != null) {
             return JSONObject()
                 .put("ok", false)
                 .put("code", "MOVE_FAILED")
-                .put("reason", moveError?.javaClass?.name + ": " + (moveError?.message ?: "returned $moved"))
+                .put("reason", moveError.javaClass.name + ": " + (moveError.message ?: "unknown"))
                 .put("class", "android.app.IActivityTaskManager")
                 .put("method", "moveRootTaskToDisplay")
                 .put("params", 2)

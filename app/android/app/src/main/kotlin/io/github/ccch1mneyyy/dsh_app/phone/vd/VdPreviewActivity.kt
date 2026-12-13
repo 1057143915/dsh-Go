@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class VdPreviewActivity : Activity(), VdPreviewView.Listener {
 
     private lateinit var urlField: EditText
+    private lateinit var textField: EditText
     private lateinit var status: TextView
     private lateinit var preview: VdPreviewView
 
@@ -39,6 +40,7 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
     private val alive = AtomicBoolean(false)
     @Volatile private var session: VirtualDisplayHost.Session? = null
     @Volatile private var displayId: Int = 0
+    private var touchSession: DisplayOps.TouchSession? = null
     private var frameThread: HandlerThread? = null
     private var frameHandler: Handler? = null
     private var idleClose: Runnable? = null
@@ -90,7 +92,27 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
         preview = VdPreviewView(this).apply {
             listener = this@VdPreviewActivity
         }
+        val inputBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 0, 12, 6)
+        }
+        textField = EditText(this).apply {
+            hint = "输入文字到副屏（支持粘贴）"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        val sendText = Button(this).apply {
+            text = "输入到副屏"
+            setOnClickListener { sendTextToDisplay() }
+        }
+        inputBar.addView(textField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        inputBar.addView(sendText)
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(inputBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -181,25 +203,16 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
         }, "vd-preview-open").start()
     }
 
+    /**
+     * 预览页也是副屏的可见宿主：切到后台或暂时无触摸时不释放副屏，
+     * 只有用户点「关闭」或 Activity 销毁才释放，避免副屏里的任务被误杀。
+     */
     private fun resetIdleClose() {
-        idleClose?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!alive.get()) return@Runnable
-            status.text = "5 分钟无操作，已自动关闭副屏；点「打开网页」可重新开始"
-            stopPreview()
-        }
-        idleClose = runnable
-        main.postDelayed(runnable, IDLE_CLOSE_MS)
+        // 保留方法调用点；副屏生命周期不在这里做自动回收。
     }
 
     private fun scheduleBackgroundClose() {
-        backgroundClose?.let { main.removeCallbacks(it) }
-        val runnable = Runnable {
-            stopPreview()
-            if (!isFinishing) finish()
-        }
-        backgroundClose = runnable
-        main.postDelayed(runnable, BACKGROUND_CLOSE_MS)
+        // 明确禁用后台自动释放。
     }
 
     private fun cancelBackgroundClose() {
@@ -214,7 +227,7 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
 
     override fun onStop() {
         super.onStop()
-        if (alive.get()) scheduleBackgroundClose()
+        // 不在这里释放副屏；只有显式关闭或 onDestroy 才释放。
     }
 
     override fun onDestroy() {
@@ -224,6 +237,7 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
 
     private fun stopPreview() {
         alive.set(false)
+        closeTouchSession()
         idleClose?.let { main.removeCallbacks(it) }
         idleClose = null
         backgroundClose?.let { main.removeCallbacks(it) }
@@ -255,15 +269,55 @@ class VdPreviewActivity : Activity(), VdPreviewView.Listener {
         }, "vd-preview-tap").start()
     }
 
-    override fun onSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) {
+    override fun onTouchDown(x: Int, y: Int) {
         resetIdleClose()
-        Thread({
-            DisplayOps.swipeOnDisplay(displayId, x1, y1, x2, y2, durationMs)
-        }, "vd-preview-swipe").start()
+        closeTouchSession()
+        touchSession = DisplayOps.startTouchSession(displayId)?.also { it.down(x, y) }
+    }
+
+    override fun onTouchMove(x: Int, y: Int) {
+        resetIdleClose()
+        touchSession?.move(x, y)
+    }
+
+    override fun onTouchUp(x: Int, y: Int) {
+        resetIdleClose()
+        touchSession?.up(x, y)
+        touchSession?.close()
+        touchSession = null
+    }
+
+    override fun onTouchCancel() {
+        touchSession?.cancel()
+        touchSession?.close()
+        touchSession = null
     }
 
     override fun onInteraction() {
         resetIdleClose()
+    }
+
+    private fun closeTouchSession() {
+        touchSession?.cancel()
+        touchSession?.close()
+        touchSession = null
+    }
+
+    private fun sendTextToDisplay() {
+        val text = textField.text.toString()
+        if (text.isEmpty()) {
+            status.text = "先输入文字"
+            return
+        }
+        val id = displayId
+        status.text = "正在发送文字…"
+        Thread({
+            val ok = DisplayOps.textOrPasteOnDisplay(applicationContext, id, text)
+            runOnUiThread {
+                status.text = if (ok) "已发送文字（${text.length} 字）" else "发送失败：请先在副屏里点中输入框"
+                if (ok) textField.setText("")
+            }
+        }, "vd-preview-text").start()
     }
 
     companion object {

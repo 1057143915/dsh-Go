@@ -247,9 +247,21 @@ object VirtualDisplayHost {
             accepted = true
             return EnsureResult(Session(displayId, width, height, frames, child, frameThread, frameStore, check), null, check)
         } catch (error: Throwable) {
+            val detail = error.javaClass.simpleName + ": " + (error.message ?: "")
+            val rootDenied = detail.contains("Cannot run program \"su\"") ||
+                detail.contains("Permission denied") ||
+                detail.contains("error=13")
             return EnsureResult(
                 null,
-                Failure("BRIDGE_START_FAILED", error.javaClass.simpleName + ": " + (error.message ?: ""), "start"),
+                Failure(
+                    if (rootDenied) "ROOT_UNAVAILABLE" else "BRIDGE_START_FAILED",
+                    if (rootDenied) {
+                        "$detail · 请确认 KernelSU/FinaSU 已给 io.github.ccch1mneyyy.dsh_app.test 授权 root"
+                    } else {
+                        detail
+                    },
+                    "start"
+                ),
                 null
             )
         } finally {
