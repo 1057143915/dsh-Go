@@ -42,6 +42,7 @@ class WallpaperRotationOwner {
   }
 
   Timer? _timer;
+  Timer? _chatTimer;
 
   /// 表对的是哪个间隔（秒）；间隔变了才重建。
   int? _forSeconds;
@@ -63,9 +64,17 @@ class WallpaperRotationOwner {
   }
 
   /// 切换了聊天框。开着这一档才换。
+  ///
+  /// 「切话题换壁纸」优先于「手在动就不换」：切话题那一下本身就是一次点击，会把
+  /// 手势门设成忙碌，如果照常让门拦，这一档就永远被自己的点击挡掉。所以这里绕过门，
+  /// 只留 180ms 让页面切换先起步，避免和切页动画抢同一帧。
   void onSessionChanged() {
     if (!_pool.has(WallpaperPoolTrigger.chat)) return;
-    unawaited(_rotate());
+    _chatTimer?.cancel();
+    _chatTimer = Timer(
+      const Duration(milliseconds: 180),
+      () => unawaited(_rotate(ignoreTouch: true)),
+    );
   }
 
   void _apply() {
@@ -87,17 +96,31 @@ class WallpaperRotationOwner {
   /// 输入法弹着的时候这一拍跳过：换壁纸要在主 isolate 上烘焙一整张新图，正好和
   /// 输入法的动画、聊天页重建抢同一帧，是「开合键盘时掉帧」最容易撞上的组合。
   /// 让一拍就够 —— 下一拍（池的间隔）会照常换。
-  Future<void> _rotate() async {
-    // 键盘弹着、或者手正在按/滑，都让过这一拍；下一拍照常换。
-    if (_imeOpen() || WallpaperTouchGate.busy) return;
+  Future<void> _rotate({bool ignoreTouch = false}) async {
+    // 键盘弹着让过这一拍（换图要和输入法动画抢帧）；手在按/滑也让过 ——
+    // 除非是「切话题」这一档，它优先于手势门。
+    if (_imeOpen()) return;
+    if (!ignoreTouch && WallpaperTouchGate.busy) return;
     final notifier = _ref.read(customWallpaperProvider.notifier);
     final changed = await notifier.rotate();
     if (!changed) return;
     // 换完再预烘焙下一张：等这一帧画完，且确认手已经离开屏幕。
-    Timer(const Duration(milliseconds: 800), () {
-      if (_imeOpen() || WallpaperTouchGate.busy) return;
+    // 切话题那一档换完时手还按着（门是忙的），所以这里最多等四次再烘。
+    _schedulePrepare(notifier);
+  }
+
+  /// 等手离开屏幕再预烘焙；连等四次（每次 500ms）还没空就算了，下一拍轮换会补上。
+  void _schedulePrepare(CustomWallpaperController notifier) {
+    var tries = 0;
+    void attempt() {
+      if (_imeOpen() || WallpaperTouchGate.busy) {
+        if (++tries < 4) Timer(const Duration(milliseconds: 500), attempt);
+        return;
+      }
       unawaited(notifier.prepareNext());
-    });
+    }
+
+    Timer(const Duration(milliseconds: 500), attempt);
   }
 
   static bool _imeOpen() {
@@ -112,6 +135,8 @@ class WallpaperRotationOwner {
   void dispose() {
     _timer?.cancel();
     _timer = null;
+    _chatTimer?.cancel();
+    _chatTimer = null;
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
   }
 }
