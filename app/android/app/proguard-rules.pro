@@ -13,6 +13,10 @@
 # Independent Shizuku service and self-ADB/app_process command entry points.
 -keep class io.github.ccch1mneyyy.dsh_app.phone.shell.** { *; }
 
+# 副屏: VirtualDisplayBridgeMain 只通过 `app_process ... <类名>` 启动，
+# R8 看不到静态引用；VdSurfaceProvider 也由 Manifest 字符串引用。
+-keep class io.github.ccch1mneyyy.dsh_app.phone.vd.** { *; }
+
 # The one-attempt self-update UserService is loaded by Shizuku outside R8 references.
 -keep class io.github.ccch1mneyyy.dsh_app.update.privileged.** { *; }
 

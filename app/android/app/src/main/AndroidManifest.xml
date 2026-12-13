@@ -95,6 +95,29 @@
                  (MainActivity.getMetaData reads the meta-data above whichever alias opened it.) -->
         </activity>
 
+        <!-- 副屏悬浮标控制页：开启后由 VdOverlayService 在主屏显示可拖动悬浮标。 -->
+        <activity
+            android:name=".phone.vd.VdOverlayActivity"
+            android:exported="true"
+            android:label="副屏悬浮标"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 可见副屏全屏预览：保留作为调试和对照入口，可从悬浮标控制页打开。 -->
+        <activity
+            android:name=".phone.vd.VdPreviewActivity"
+            android:exported="true"
+            android:label="副屏全屏预览"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 桌面图标 (icons/LauncherIcons.kt): one launcher entry per icon, all opening MainActivity;
              exactly one is enabled. Each carries the long-press shortcuts (新对话, 语音输入;
              recent conversations are moved over by shortcuts/ShortcutsPlugin.rebind).
@@ -342,6 +365,16 @@
                 android:value="Shows the user's floating assistant pet while their remote agent session runs" />
         </service>
 
+        <!-- 副屏悬浮标：主进程只管理悬浮窗口和帧显示，VirtualDisplay 仍由 root app_process 创建。 -->
+        <service
+            android:name=".phone.vd.VdOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's secondary-display floating bubble and preview window available while enabled" />
+        </service>
+
         <!-- Keeps an active voice call running in the background (speech/VoiceCallService.kt). -->
         <service
             android:name=".speech.VoiceCallService"
@@ -370,6 +403,16 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- 副屏: 主进程把 ImageReader.Surface 一次性寄存给 root app_process 子进程。
+             必须 exported 才能被 getContentProviderExternal 取到；安全性由 provider 内
+             Binder.getCallingUid() 只放行 uid 0 / 1000 保证。 -->
+        <provider
+            android:name=".phone.vd.VdSurfaceProvider"
+            android:authorities="${applicationId}.vd.surface"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:directBootAware="true" />
 
         <!-- 不打扰模式: self-ADB wireless-debugging pairing code, typed in the notification. -->
         <receiver
