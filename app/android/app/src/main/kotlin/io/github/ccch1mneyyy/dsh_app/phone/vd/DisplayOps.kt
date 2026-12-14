@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -371,6 +373,143 @@ object DisplayOps {
 
     fun activeWindowOnDisplay(service: AccessibilityService, displayId: Int): AccessibilityWindowInfo? =
         observeOnDisplay(service, displayId).active
+
+    /**
+     * displayId 维度的 UI 树。`uiautomator dump` 不认识 --display，所以副屏必须走
+     * AccessibilityService.getWindowsOnAllDisplays(displayId)，这一层把节点整理成
+     * 文本、描述、资源 id、类名、屏幕 bounds 和可点击状态，供命令行调用。
+     */
+    fun uiTreeOnDisplay(service: AccessibilityService, displayId: Int, maxNodes: Int = 800): JSONObject {
+        val windows = windowsOnDisplay(service, displayId)
+        val nodes = JSONArray()
+        val sorted = windows.sortedWith(
+            compareByDescending<AccessibilityWindowInfo> { it.layer }
+                .thenByDescending { it.isFocused || it.isActive }
+        )
+        var windowIndex = 0
+        for (window in sorted) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val packageName = root.packageName?.toString().orEmpty()
+            collectUiNode(root, nodes, maxNodes, windowIndex, packageName, 0)
+            windowIndex++
+        }
+        return JSONObject().apply {
+            put("display_id", displayId)
+            put("window_count", windows.size)
+            put("nodes", nodes)
+        }
+    }
+
+    /** 按文字或 contentDescription 找可点击节点；先精确匹配，再包含匹配。 */
+    fun findNodeOnDisplay(
+        service: AccessibilityService,
+        displayId: Int,
+        query: String,
+        exact: Boolean = false
+    ): JSONObject? {
+        val wanted = query.trim()
+        if (wanted.isEmpty()) return null
+        var exactHit: JSONObject? = null
+        var containsHit: JSONObject? = null
+        val sorted = windowsOnDisplay(service, displayId).sortedByDescending { it.layer }
+        for (window in sorted) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            findNodeRecursive(root, wanted, exact, 0) { node, text ->
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.isEmpty) return@findNodeRecursive
+                val item = JSONObject().apply {
+                    put("text", text)
+                    put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+                    put("package", node.packageName?.toString().orEmpty())
+                    put("class", node.className?.toString().orEmpty())
+                    put("clickable", node.isClickable)
+                    put("enabled", node.isEnabled)
+                }
+                if (text == wanted) {
+                    if (exactHit == null) exactHit = item
+                } else if (containsHit == null) {
+                    containsHit = item
+                }
+            }
+        }
+        return exactHit ?: containsHit
+    }
+
+    fun tapTextOnDisplay(
+        service: AccessibilityService,
+        displayId: Int,
+        query: String,
+        exact: Boolean = false
+    ): JSONObject {
+        val match = findNodeOnDisplay(service, displayId, query, exact)
+            ?: return JSONObject().put("ok", false).put("error", "TEXT_NOT_FOUND").put("query", query)
+        val bounds = match.getJSONArray("bounds")
+        val x = (bounds.getInt(0) + bounds.getInt(2)) / 2
+        val y = (bounds.getInt(1) + bounds.getInt(3)) / 2
+        val tapped = tapOnDisplay(displayId, x, y)
+        return JSONObject().apply {
+            put("ok", tapped)
+            put("text", match.optString("text"))
+            put("x", x)
+            put("y", y)
+            put("bounds", bounds)
+        }
+    }
+
+    private fun collectUiNode(
+        node: AccessibilityNodeInfo,
+        out: JSONArray,
+        maxNodes: Int,
+        windowIndex: Int,
+        packageName: String,
+        depth: Int
+    ) {
+        if (out.length() >= maxNodes) return
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable || depth <= 1) {
+            out.put(JSONObject().apply {
+                put("window", windowIndex)
+                put("depth", depth)
+                put("text", text)
+                put("desc", desc)
+                put("id", node.viewIdResourceName.orEmpty())
+                put("class", node.className?.toString().orEmpty())
+                put("package", node.packageName?.toString() ?: packageName)
+                put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+                put("clickable", node.isClickable)
+                put("enabled", node.isEnabled)
+                put("focused", node.isFocused)
+            })
+        }
+        for (index in 0 until node.childCount) {
+            val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
+            collectUiNode(child, out, maxNodes, windowIndex, packageName, depth + 1)
+        }
+    }
+
+    private fun findNodeRecursive(
+        node: AccessibilityNodeInfo,
+        wanted: String,
+        exact: Boolean,
+        depth: Int,
+        visit: (AccessibilityNodeInfo, String) -> Unit
+    ) {
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        for (candidate in listOf(text, desc)) {
+            if (candidate.isEmpty()) continue
+            val hit = if (exact) candidate == wanted else candidate.contains(wanted, ignoreCase = true)
+            if (hit) visit(node, candidate)
+        }
+        for (index in 0 until node.childCount) {
+            val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
+            findNodeRecursive(child, wanted, exact, depth + 1, visit)
+        }
+    }
 
     // ------------------------------------------------------------- 截图
 

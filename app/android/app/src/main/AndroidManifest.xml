@@ -414,6 +414,14 @@
             android:grantUriPermissions="false"
             android:directBootAware="true" />
 
+        <!-- 副屏命令接口：root/shell 通过 content call 读取 displayId 的 UI 树、
+             按文字点击、查询状态和建屏；只放行 uid 0/1000/2000。 -->
+        <provider
+            android:name=".phone.vd.VdCommandProvider"
+            android:authorities="${applicationId}.vd.command"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
         <!-- 不打扰模式: self-ADB wireless-debugging pairing code, typed in the notification. -->
         <receiver
             android:name=".phone.background.AdbPairingNotification$Receiver"
