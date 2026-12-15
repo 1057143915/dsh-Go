@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.vd
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -40,6 +41,8 @@ class VdCommandProvider : ContentProvider() {
                 "tap_text" -> commandTapText(displayId, extras, arg)
                 "status" -> commandStatus(displayId)
                 "ensure" -> commandEnsure()
+                "url" -> commandUrl(extras)
+                "open" -> commandOpen(displayId, extras)
                 "release" -> {
                     VirtualDisplayHost.release()
                     JSONObject().put("ok", true).put("released", true)
@@ -99,6 +102,10 @@ class VdCommandProvider : ContentProvider() {
                 put("detail", result.failure?.detail.orEmpty())
             }
         } else {
+            val url = VdOverlayService.configuredUrl(ctx)
+            val opened = if (url.isNotBlank()) {
+                runCatching { DisplayOps.launchUrlOnVirtualDisplay(ctx, session.displayId, url) }.getOrDefault(false)
+            } else false
             JSONObject().apply {
                 put("ok", true)
                 put("display_id", session.displayId)
@@ -107,8 +114,28 @@ class VdCommandProvider : ContentProvider() {
                 put("display_flags", session.selfCheck?.displayFlags ?: -1)
                 put("display_flags_hex", session.selfCheck?.displayFlagsHex.orEmpty())
                 put("ime_policy", session.selfCheck?.imePolicyActual ?: -1)
+                put("url", url)
+                put("url_opened", opened)
             }
         }
+    }
+
+    private fun commandUrl(extras: Bundle?): JSONObject {
+        val ctx = context ?: return JSONObject().put("ok", false).put("error", "NO_CONTEXT")
+        val prefs = ctx.getSharedPreferences(VdOverlayService.PREFS, Context.MODE_PRIVATE)
+        val old = prefs.getString(VdOverlayService.KEY_URL, VdPreviewActivity.DEFAULT_URL).orEmpty()
+        val value = extras?.getString("url")
+        if (!value.isNullOrBlank()) prefs.edit().putString(VdOverlayService.KEY_URL, value.trim()).apply()
+        val current = prefs.getString(VdOverlayService.KEY_URL, VdPreviewActivity.DEFAULT_URL).orEmpty()
+        return JSONObject().put("ok", true).put("url", current).put("changed", !value.isNullOrBlank() && current != old)
+    }
+
+    private fun commandOpen(displayId: Int, extras: Bundle?): JSONObject {
+        val ctx = context ?: return JSONObject().put("ok", false).put("error", "NO_CONTEXT")
+        val url = extras?.getString("url")?.takeIf { it.isNotBlank() }
+            ?: VdOverlayService.configuredUrl(ctx)
+        val opened = DisplayOps.launchUrlOnVirtualDisplay(ctx, displayId, url)
+        return JSONObject().put("ok", opened).put("display_id", displayId).put("url", url)
     }
 
     private fun result(json: JSONObject): Bundle = Bundle().apply {
