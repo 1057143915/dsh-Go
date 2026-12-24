@@ -40768,97 +40768,97 @@ class L10nEs extends L10n {
       'fondo,imagen de fondo,fondo de chat,fondo personalizado,desenfoque,foto,animado,gif,fondo animado,fondo de video,mp4,sonido de fondo';
 
   @override
-  String get wallpaperPoolDirectory => '壁纸文件夹';
+  String get wallpaperPoolDirectory => 'Wallpaper folder';
 
   @override
-  String get wallpaperPoolNone => '还没选文件夹';
+  String get wallpaperPoolNone => 'No folder chosen';
 
   @override
-  String get wallpaperPoolChange => '换一张';
+  String get wallpaperPoolChange => 'Another one';
 
   @override
-  String get wallpaperPoolOnLaunch => '每次启动时换';
+  String get wallpaperPoolOnLaunch => 'At every launch';
 
   @override
-  String get wallpaperPoolOnChat => '切换聊天框时换';
+  String get wallpaperPoolOnChat => 'When switching chats';
 
   @override
-  String get wallpaperPoolOnInterval => '定时换';
+  String get wallpaperPoolOnInterval => 'On a timer';
 
   @override
-  String get wallpaperPoolPeriod => '更换间隔（秒）';
+  String get wallpaperPoolPeriod => 'Interval (seconds)';
 
   @override
-  String get wallpaperDirect => '直接用原图';
+  String get wallpaperDirect => 'Use the original file';
 
   @override
-  String get wallpaperDirectFooter => '不拷贝，不限制大小和格式';
+  String get wallpaperDirectFooter => 'No copy, no size or format limits';
 
   @override
-  String get wallpaperPoolEmpty => '这个文件夹里没有能用的图片';
+  String get wallpaperPoolEmpty => 'No usable pictures in that folder';
 
   @override
-  String get wallpaperContain => '整图显示';
+  String get wallpaperContain => 'Fit whole picture';
 
   @override
-  String get wallpaperDarken => '压黑';
+  String get wallpaperDarken => 'Darken';
 
   @override
-  String get wallpaperFit => '显示方式';
+  String get wallpaperFit => 'Fit';
 
   @override
-  String get wallpaperFitCover => '铺满';
+  String get wallpaperFitCover => 'Fill';
 
   @override
-  String get wallpaperFitContain => '整图';
+  String get wallpaperFitContain => 'Whole';
 
   @override
-  String get wallpaperGuardAuto => '自动';
+  String get wallpaperGuardAuto => 'Auto';
 
   @override
-  String get wallpaperGuardTextOnly => '只调文字';
+  String get wallpaperGuardTextOnly => 'Text only';
 
   @override
-  String get wallpaperGuardOff => '关闭';
+  String get wallpaperGuardOff => 'Off';
 
   @override
-  String get wallpaperGuardTextOnlyHint => '照片保持原样，只把看不清的文字颜色挪深或挪浅';
+  String get wallpaperGuardTextOnlyHint => 'The picture stays as it is; only faint text colours move';
 
   @override
-  String get wallpaperGuardOffHint => '照片和文字都不动，黑底黑字会看不清';
+  String get wallpaperGuardOffHint => 'Neither moves: dark text on a dark picture will be hard to read';
 
   @override
-  String get wallpaperDoubleTap => '双击换图';
+  String get wallpaperDoubleTap => 'Double-tap to change';
 
   @override
-  String get wallpaperDoubleTapHint => '在首页或对话上双击，换下一张';
+  String get wallpaperDoubleTapHint => 'Double-tap the home or a chat for the next picture';
 
   @override
-  String get wallpaperOnlyFavorites => '只轮换收藏';
+  String get wallpaperOnlyFavorites => 'Only favorites';
 
   @override
-  String get wallpaperOnlyFavoritesHint => '关闭则在文件夹里随机';
+  String get wallpaperOnlyFavoritesHint => 'Off: random from the whole folder';
 
   @override
-  String get wallpaperFavorite => '收藏这一张';
+  String get wallpaperFavorite => 'Favorite this one';
 
   @override
-  String get wallpaperFavoriteHint => '只轮换收藏时，范围就是这些';
+  String get wallpaperFavoriteHint => 'With only-favorites on, these are the pool';
 
   @override
-  String get wallpaperTextShadow => '文字阴影';
+  String get wallpaperTextShadow => 'Text shadow';
 
   @override
-  String get wallpaperTextShadowHint => '壁纸在时给文字加一层阴影，深色照片上更清楚';
+  String get wallpaperTextShadowHint => 'Adds a shadow under text while a wallpaper is showing';
 
   @override
-  String get wallpaperTextShadowOff => '关';
+  String get wallpaperTextShadowOff => 'Off';
 
   @override
-  String get wallpaperTextShadowLight => '轻';
+  String get wallpaperTextShadowLight => 'Light';
 
   @override
-  String get wallpaperTextShadowStrong => '强';
+  String get wallpaperTextShadowStrong => 'Strong';
 
   @override
   String get webTitle => 'DSH Web';
