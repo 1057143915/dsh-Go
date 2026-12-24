@@ -25,9 +25,12 @@ import 'state/appearance_state.dart';
 import 'state/live_activity_state.dart' show liveActivityProvider;
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
+import 'state/sessions_state.dart' show currentSessionProvider;
 import 'state/root_state.dart' show localRootSyncProvider;
 import 'state/star_prompt.dart' show starPromptGateProvider, starPromptProvider;
 import 'state/talk_days_state.dart' show talkDaysProvider;
+import 'state/wallpaper_rotation.dart';
+import 'state/wallpaper_state.dart';
 import 'state/tile_style_state.dart';
 import 'state/visit_days_state.dart' show visitDaysProvider;
 import 'themes/plugin_theme_mapper.dart' show isPluginThemeId;
@@ -112,6 +115,11 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     if (ref.read(starPromptGateProvider)) ref.read(starPromptProvider);
     // 伙伴小屋: her invitation ledger is read now, so it is known before the room opens.
     ref.read(companionInitiativeProvider);
+    // 壁纸池: a new picture at every launch, when that moment is on (async: the first
+    // frame doesn't wait for it).
+    // 升级后第一次：把当前这张的观感补进池，之后换图不会再把压黑 / 整图 / 文字保护打回默认。
+    unawaited(ref.read(customWallpaperProvider.notifier).adoptLookIntoPool());
+    unawaited(ref.read(customWallpaperProvider.notifier).rotateOnLaunch());
     // 刷新率: some systems cap third-party apps at 60 Hz and then show their per-app
     // switch as an in-app setting; the app answers frames to run at the fastest rate
     // while it is actually drawing (see RefreshRateService).
@@ -156,6 +164,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 壁纸池: its timer runs in front only (lib/state/wallpaper_rotation.dart).
+    ref.read(wallpaperRotationProvider).setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       ref.read(_appForegroundHooksProvider)();
     }
@@ -275,6 +285,11 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     }
     // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
     unawaited(RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))));
+    // 壁纸池: the timer follows the settings; a change of chat forwards to it below.
+    ref.read(wallpaperRotationProvider).sync(ref.watch(wallpaperPoolProvider).value);
+    ref.listen(currentSessionProvider, (previous, next) {
+      if (previous != next) ref.read(wallpaperRotationProvider).onSessionChanged();
+    });
     final themeMode = ref.watch(uiThemeModeProvider.select((s) => s.value));
     final appearance = ref.watch(appearanceProvider);
     if (isPluginThemeId(appearance.themePackId)) {

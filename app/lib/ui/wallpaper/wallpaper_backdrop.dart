@@ -4,8 +4,8 @@
 //
 // The picture is baked once for this screen and mode (lib/wallpaper/wallpaper_render.dart) and
 // only drawn after that; a new bake fades in over the old one. While it shows, text colours
-// fainter than the secondary one are guarded for it (WallpaperLook.guardTheme), unless the user
-// switched that off (CustomWallpaper.guard).
+// fainter than the secondary one are guarded for it (WallpaperLook.guardTheme) unless the user
+// turned 文字保护 off (CustomWallpaper.guard); 只调文字 keeps the text half and drops the veil.
 //
 // An animated picture plays (lib/wallpaper/wallpaper_frames.dart) over the bake of its first
 // frame, each frame painted by the backdrop's own painter. A clip plays (wallpaper_video.dart) on
@@ -84,6 +84,10 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
   ThemeData? _theme;
   bool? _themeGuarded;
   ThemeData? _wallpaperTheme;
+  // 文字阴影的缓存：同一份 ThemeData + 同一档才复用，避免每帧新建 ThemeData 触发整页重建（掉帧）。
+  ThemeData? _shadowBase;
+  ThemeData? _shadowed;
+  int _shadowLevel = 0;
 
   @override
   void dispose() {
@@ -165,6 +169,8 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
   @override
   Widget build(BuildContext context) {
     final frame = WallpaperBackdrop.frameOf(context);
+    // 预烘焙照这个画面参数烘；每次 build 刷新一次，代价就是一个赋值。
+    lastWallpaperFrame = frame;
     final lightweight = ref.watch(performanceDefaultsProvider.select((p) => p.lightweight));
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final stored = highContrast || widget.scene ? null : ref.watch(customWallpaperProvider).value;
@@ -215,19 +221,32 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
             video: video,
           );
     final theme = Theme.of(context);
+    // 1.7 起还有视频壁纸：静帧或视频任一在，就算有背景。
+    // 三档文字保护：auto 与 textOnly 都调文字色；只有 off 不动。图上的纱由渲染那头决定。
     final videoShowing = video != null && video.clip.texture != null;
     final hasBackdrop = _image != null || videoShowing;
     final guardSource = videoShowing ? (activeWallpaper ?? shown) : (shown ?? activeWallpaper);
-    final guard = hasBackdrop && (guardSource?.guard ?? true);
+    final guard = hasBackdrop && (guardSource?.guard ?? WallpaperGuard.auto) != WallpaperGuard.off;
     if (hasBackdrop && (!identical(theme, _theme) || _themeGuarded != guard)) {
       _theme = theme;
       _themeGuarded = guard;
       _wallpaperTheme = wallpaperThemeFor(guard ? frame.look.guardTheme(theme) : theme, guarded: guard);
     }
+    // 文字阴影：只在壁纸/视频真在时加，普通底色界面不受影响。
+    final shadowLevel = hasBackdrop ? (ref.watch(wallpaperPoolProvider).value?.textShadow ?? 0) : 0;
+    ThemeData applied = hasBackdrop ? _wallpaperTheme! : theme;
+    if (shadowLevel > 0) {
+      if (!identical(applied, _shadowBase) || _shadowLevel != shadowLevel) {
+        _shadowBase = applied;
+        _shadowLevel = shadowLevel;
+        _shadowed = _withTextShadow(applied, shadowLevel);
+      }
+      applied = _shadowed!;
+    }
     // Always a Theme, so the page under it keeps its state when a wallpaper comes or goes.
     return AppBackdrop(
       picture: picture,
-      child: Theme(data: hasBackdrop ? _wallpaperTheme! : theme, child: widget.child),
+      child: Theme(data: applied, child: widget.child),
     );
   }
 }
@@ -249,5 +268,26 @@ ThemeData wallpaperThemeFor(ThemeData theme, {bool guarded = true}) {
         if (e is! DshSurfaces) e,
       next,
     ],
+  );
+}
+
+/// 给文字加阴影（壁纸在、且用户开了“文字阴影”时）：深色照片上文字边缘更立得住。
+ThemeData _withTextShadow(ThemeData theme, int level) {
+  if (level <= 0) return theme;
+  final dark = theme.brightness == Brightness.dark;
+  final color = dark ? const Color(0xCC000000) : const Color(0x99000000);
+  final shadows = <Shadow>[
+    Shadow(blurRadius: level >= 2 ? 6 : 3, color: color, offset: const Offset(0, 1)),
+  ];
+  TextStyle? s(TextStyle? base) => base?.copyWith(shadows: shadows);
+  final t = theme.textTheme;
+  return theme.copyWith(
+    textTheme: t.copyWith(
+      displayLarge: s(t.displayLarge), displayMedium: s(t.displayMedium), displaySmall: s(t.displaySmall),
+      headlineLarge: s(t.headlineLarge), headlineMedium: s(t.headlineMedium), headlineSmall: s(t.headlineSmall),
+      titleLarge: s(t.titleLarge), titleMedium: s(t.titleMedium), titleSmall: s(t.titleSmall),
+      bodyLarge: s(t.bodyLarge), bodyMedium: s(t.bodyMedium), bodySmall: s(t.bodySmall),
+      labelLarge: s(t.labelLarge), labelMedium: s(t.labelMedium), labelSmall: s(t.labelSmall),
+    ),
   );
 }

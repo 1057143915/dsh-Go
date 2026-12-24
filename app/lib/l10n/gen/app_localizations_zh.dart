@@ -38139,7 +38139,7 @@ class L10nZh extends L10n {
   String get wallpaperGuard => '自动保证文字清晰';
 
   @override
-  String get wallpaperGuardHint => '关闭后完全按上面的滑块，调到 0 就是原图';
+  String get wallpaperGuardHint => '照片按需要叠一层页面色，并把看不清的文字颜色挪到位';
 
   @override
   String get wallpaperGuardMotionHint => '播放动图时只调文字颜色，画面不加遮罩';
@@ -38194,7 +38194,7 @@ class L10nZh extends L10n {
   String get wallpaperOverLimit => '文件超过 30 MB';
 
   @override
-  String get wallpaperUnsupported => '支持 PNG、JPEG、WebP 和 GIF';
+  String get wallpaperUnsupported => '支持 PNG、JPEG 和 WebP';
 
   @override
   String get wallpaperUnsupportedMedia => '支持 PNG、JPEG、WebP、GIF 和 MP4';
@@ -38233,7 +38233,100 @@ class L10nZh extends L10n {
   String get wallpaperSampleTool => '查了 3 个天气来源';
 
   @override
-  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音';
+  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF';
+
+  @override
+  String get wallpaperPoolDirectory => '壁纸文件夹';
+
+  @override
+  String get wallpaperPoolNone => '还没选文件夹';
+
+  @override
+  String get wallpaperPoolChange => '换一张';
+
+  @override
+  String get wallpaperPoolOnLaunch => '每次启动时换';
+
+  @override
+  String get wallpaperPoolOnChat => '切换聊天框时换';
+
+  @override
+  String get wallpaperPoolOnInterval => '定时换';
+
+  @override
+  String get wallpaperPoolPeriod => '更换间隔（秒）';
+
+  @override
+  String get wallpaperDirect => '直接用原图';
+
+  @override
+  String get wallpaperDirectFooter => '不拷贝，不限制大小和格式';
+
+  @override
+  String get wallpaperPoolEmpty => '这个文件夹里没有能用的图片';
+
+  @override
+  String get wallpaperContain => '整图显示';
+
+  @override
+  String get wallpaperDarken => '压黑';
+
+  @override
+  String get wallpaperFit => '显示方式';
+
+  @override
+  String get wallpaperFitCover => '铺满';
+
+  @override
+  String get wallpaperFitContain => '整图';
+
+  @override
+  String get wallpaperGuardAuto => '自动';
+
+  @override
+  String get wallpaperGuardTextOnly => '只调文字';
+
+  @override
+  String get wallpaperGuardOff => '关闭';
+
+  @override
+  String get wallpaperGuardTextOnlyHint => '照片保持原样，只把看不清的文字颜色挪深或挪浅';
+
+  @override
+  String get wallpaperGuardOffHint => '照片和文字都不动，黑底黑字会看不清';
+
+  @override
+  String get wallpaperDoubleTap => '双击换图';
+
+  @override
+  String get wallpaperDoubleTapHint => '在首页或对话上双击，换下一张';
+
+  @override
+  String get wallpaperOnlyFavorites => '只轮换收藏';
+
+  @override
+  String get wallpaperOnlyFavoritesHint => '关闭则在文件夹里随机';
+
+  @override
+  String get wallpaperFavorite => '收藏这一张';
+
+  @override
+  String get wallpaperFavoriteHint => '只轮换收藏时，范围就是这些';
+
+  @override
+  String get wallpaperTextShadow => '文字阴影';
+
+  @override
+  String get wallpaperTextShadowHint => '壁纸在时给文字加一层阴影，深色照片上更清楚';
+
+  @override
+  String get wallpaperTextShadowOff => '关';
+
+  @override
+  String get wallpaperTextShadowLight => '轻';
+
+  @override
+  String get wallpaperTextShadowStrong => '强';
 
   @override
   String get webTitle => 'DSH 网页版';

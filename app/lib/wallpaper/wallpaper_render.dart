@@ -124,10 +124,10 @@ abstract final class WallpaperBake {
     return lightweight ? math.min(sigma * 0.5, lightSigma) : sigma;
   }
 
-  /// σ in dp for [w] on [frame]. Unguarded it is the slider's own, whatever the profile: the
-  /// picture is promised to be exactly what the sliders say.
+  /// σ in dp for [w] on [frame]. With 文字保护 off it is the slider's own, whatever the profile:
+  /// the picture is promised to be exactly what the sliders say.
   static double sigmaOf(CustomWallpaper w, WallpaperFrame frame) =>
-      sigmaFor(w.blur, lightweight: frame.lightweight && w.guard);
+      sigmaFor(w.blur, lightweight: frame.lightweight && w.guard != WallpaperGuard.off);
 
   /// Pixels per dp for [frame] at blur [sigma] ([densityAt]). [exact]: from the screen's own
   /// density, whatever the profile.
@@ -208,9 +208,10 @@ class WallpaperRenderer {
   Future<ui.Image?> _bake(CustomWallpaper w, WallpaperFrame frame, double? density, bool moving) async {
     if (frame.size.isEmpty) return null;
     final sigma = WallpaperBake.sigmaOf(w, frame);
-    // Unguarded, nothing may soften the picture but its own blur: the lightweight profile's
-    // fewer pixels would.
-    final exact = !w.guard && !moving;
+    // With 文字保护 off, nothing may soften the picture but its own blur: the lightweight
+    // profile's fewer pixels would.
+    // off 那条路完全是原图：轻量档的降采样也不许动它。
+    final exact = w.guard == WallpaperGuard.off && !moving;
     final k = density ?? WallpaperBake.densityFor(frame, sigma, exact: exact);
     final outW = math.max(1, (frame.size.width * k).round());
     final outH = math.max(1, (frame.size.height * k).round());
@@ -218,8 +219,15 @@ class WallpaperRenderer {
     if (source == null) return null;
     final look = frame.look;
     final tone = w.toneFor(look.brightness).clamp(0.0, 1.0) * WallpaperBake.maxTone;
-    if (!w.guard || moving) return _soften(source, w, frame, outW, outH, sigma * k, tone: tone);
+    if (w.guard == WallpaperGuard.off || moving) {
+      return _soften(source, w, frame, outW, outH, sigma * k, tone: tone);
+    }
     final soft = await _soften(source, w, frame, outW, outH, sigma * k);
+    if (w.guard == WallpaperGuard.textOnly) {
+      // 只调文字: measure the picture (below) but never draw the veil over it — the bake goes
+      // out as _soften made it, and the text colours are the ones that move.
+      return soft;
+    }
     try {
       final data = await soft.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) return null;
@@ -242,7 +250,7 @@ class WallpaperRenderer {
       final alpha = outW * outH > 1 << 17 ? await compute(veilAlpha, request) : veilAlpha(request);
       final mask = await _maskImage(alpha, request.cols, request.rows);
       try {
-        return await _compose(soft, mask, request, look);
+        return await _compose(soft, mask, request, look, darken: w.darken);
       } finally {
         mask.dispose();
       }
@@ -255,6 +263,7 @@ class WallpaperRenderer {
   Future<ui.Image?> _decode(CustomWallpaper w, WallpaperFrame frame, int outW, bool exact) async {
     final cap = frame.lightweight && !exact ? WallpaperBake.lightDecodeSide : WallpaperBake.decodeSide;
     int target(int iw, int ih) {
+      // contain: windowIn returns the whole picture, so this decodes for the letterboxed size.
       final window = w.windowIn(Size(iw.toDouble(), ih.toDouble()), frame.size);
       final scale = math.min(1.0, math.min(outW / window.width, cap / math.max(iw, ih)));
       return math.max(1, (iw * scale).round());
@@ -308,21 +317,60 @@ class WallpaperRenderer {
     final out = Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble());
     canvas.drawRect(out, Paint()..shader = _veilShader(frame.look, out));
     final bounds = Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble());
-    final window = w.windowIn(bounds.size, frame.size);
-    final scale = outW / window.width;
-    // Past the screen's edges the blur takes the picture itself, where there is more of it.
-    final src = sigmaPx > 0 ? window.inflate(3 * sigmaPx / scale).intersect(bounds) : window;
-    final dst = Rect.fromLTRB(
-      (src.left - window.left) * scale,
-      (src.top - window.top) * scale,
-      (src.right - window.left) * scale,
-      (src.bottom - window.top) * scale,
-    );
     final paint = Paint()..filterQuality = FilterQuality.high;
     // Blurred as it's drawn: the filter sees the whole drawn piece, past the screen's edges, and
     // stretches the picture's own last pixels where it ends.
     if (sigmaPx > 0) paint.imageFilter = ui.ImageFilter.blur(sigmaX: sigmaPx, sigmaY: sigmaPx);
-    canvas.drawImageRect(source, src, dst, paint);
+    if (w.contain) {
+      // 整图显示: the whole picture, contained and centred. The letterbox bars are filled with
+      // the same picture blown up and heavily blurred (the familiar 相册 look), so the black
+      // edges become soft colour from the photo instead of a flat band.
+      final screen = Size(outW.toDouble(), outH.toDouble());
+      final fit = _contain(bounds.size, screen);
+      // 低分辨率模糊：先在 1/4 尺寸的小图上模糊，再放大铺满。模糊面积降到 1/16，
+      // 观感几乎不变，但定时轮换时不再每次都在主 isolate 上跑一次全屏大 sigma 模糊。
+      final smallW = math.max(8, outW ~/ 4);
+      final smallH = math.max(8, (outH * (smallW / outW)).round());
+      final small = Size(smallW.toDouble(), smallH.toDouble());
+      final smallSigma = math.max(sigmaPx / 4, smallW * 0.02);
+      final fillRecorder = ui.PictureRecorder();
+      Canvas(fillRecorder).drawImageRect(
+        source,
+        bounds,
+        _cover(bounds.size, small).inflate(smallSigma * 2),
+        Paint()
+          ..filterQuality = FilterQuality.low
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: smallSigma, sigmaY: smallSigma, tileMode: TileMode.clamp),
+      );
+      final fillPicture = fillRecorder.endRecording();
+      final fillImage = await fillPicture.toImage(smallW, smallH);
+      fillPicture.dispose();
+      try {
+        canvas.drawImageRect(
+          fillImage,
+          Rect.fromLTWH(0, 0, small.width, small.height),
+          Rect.fromLTWH(0, 0, screen.width, screen.height),
+          Paint()..filterQuality = FilterQuality.low,
+        );
+      } finally {
+        fillImage.dispose();
+      }
+      // 轻微压暗，避免底色抢过主体。
+      canvas.drawRect(Rect.fromLTWH(0, 0, screen.width, screen.height), Paint()..color = const Color(0x33000000));
+      canvas.drawImageRect(source, bounds, fit, paint);
+    } else {
+      final window = w.windowIn(bounds.size, frame.size);
+      final scale = outW / window.width;
+      // Past the screen's edges the blur takes the picture itself, where there is more of it.
+      final src = sigmaPx > 0 ? window.inflate(3 * sigmaPx / scale).intersect(bounds) : window;
+      final dst = Rect.fromLTRB(
+        (src.left - window.left) * scale,
+        (src.top - window.top) * scale,
+        (src.right - window.left) * scale,
+        (src.bottom - window.top) * scale,
+      );
+      canvas.drawImageRect(source, src, dst, paint);
+    }
     if (tone > 0) {
       canvas.drawRect(
         out,
@@ -331,6 +379,9 @@ class WallpaperRenderer {
           ..color = Color.fromRGBO(0, 0, 0, tone),
       );
     }
+    // 压黑: black, always — light page or dark.
+    final darken = w.darken.clamp(0.0, 1.0);
+    if (darken > 0) canvas.drawRect(out, Paint()..color = Color.fromRGBO(0, 0, 0, darken));
     final recording = recorder.endRecording();
     try {
       return await recording.toImage(outW, outH);
@@ -339,9 +390,33 @@ class WallpaperRenderer {
     }
   }
 
+  /// [picture] 等比铺满 [screen]（覆盖、居中，多余裁掉），给 contain 的模糊底用。
+  static Rect _cover(Size picture, Size screen) {
+    if (picture.isEmpty || screen.isEmpty) return Offset.zero & screen;
+    final scale = math.max(screen.width / picture.width, screen.height / picture.height);
+    final width = picture.width * scale;
+    final height = picture.height * scale;
+    return Rect.fromLTWH((screen.width - width) / 2, (screen.height - height) / 2, width, height);
+  }
+
+  /// [picture] 等比放进 [screen]、居中（contain）。返回它在 screen 坐标系里的落点。
+  static Rect _contain(Size picture, Size screen) {
+    if (picture.isEmpty || screen.isEmpty) return Offset.zero & screen;
+    final scale = math.min(screen.width / picture.width, screen.height / picture.height);
+    final width = picture.width * scale;
+    final height = picture.height * scale;
+    return Rect.fromLTWH((screen.width - width) / 2, (screen.height - height) / 2, width, height);
+  }
+
   /// [soft] with the page's gradient laid over it through [mask] (one texel a cell, stretched
   /// smoothly over the cells).
-  static Future<ui.Image> _compose(ui.Image soft, ui.Image mask, VeilRequest r, WallpaperLook look) async {
+  static Future<ui.Image> _compose(
+    ui.Image soft,
+    ui.Image mask,
+    VeilRequest r,
+    WallpaperLook look, {
+    double darken = 0,
+  }) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     final out = Rect.fromLTWH(0, 0, r.width.toDouble(), r.height.toDouble());
@@ -358,6 +433,9 @@ class WallpaperRenderer {
           ..filterQuality = FilterQuality.low,
       )
       ..restore();
+    // 压黑: black over the finished bake, in the same raster (no second full-screen pass).
+    final d = darken.clamp(0.0, 1.0);
+    if (d > 0) canvas.drawRect(out, Paint()..color = Color.fromRGBO(0, 0, 0, d));
     final recording = recorder.endRecording();
     try {
       return await recording.toImage(r.width, r.height);

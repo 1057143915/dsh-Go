@@ -69298,7 +69298,7 @@ abstract class L10n {
   /// No description provided for @wallpaperGuardHint.
   ///
   /// In zh, this message translates to:
-  /// **'关闭后完全按上面的滑块，调到 0 就是原图'**
+  /// **'照片按需要叠一层页面色，并把看不清的文字颜色挪到位'**
   String get wallpaperGuardHint;
 
   /// No description provided for @wallpaperGuardMotionHint.
@@ -69406,7 +69406,7 @@ abstract class L10n {
   /// No description provided for @wallpaperUnsupported.
   ///
   /// In zh, this message translates to:
-  /// **'支持 PNG、JPEG、WebP 和 GIF'**
+  /// **'支持 PNG、JPEG 和 WebP'**
   String get wallpaperUnsupported;
 
   /// No description provided for @wallpaperUnsupportedMedia.
@@ -69484,8 +69484,194 @@ abstract class L10n {
   /// No description provided for @searchKwWallpaper.
   ///
   /// In zh, this message translates to:
-  /// **'背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音'**
+  /// **'背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF'**
   String get searchKwWallpaper;
+
+  /// No description provided for @wallpaperPoolDirectory.
+  ///
+  /// In zh, this message translates to:
+  /// **'壁纸文件夹'**
+  String get wallpaperPoolDirectory;
+
+  /// No description provided for @wallpaperPoolNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没选文件夹'**
+  String get wallpaperPoolNone;
+
+  /// No description provided for @wallpaperPoolChange.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一张'**
+  String get wallpaperPoolChange;
+
+  /// No description provided for @wallpaperPoolOnLaunch.
+  ///
+  /// In zh, this message translates to:
+  /// **'每次启动时换'**
+  String get wallpaperPoolOnLaunch;
+
+  /// No description provided for @wallpaperPoolOnChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换聊天框时换'**
+  String get wallpaperPoolOnChat;
+
+  /// No description provided for @wallpaperPoolOnInterval.
+  ///
+  /// In zh, this message translates to:
+  /// **'定时换'**
+  String get wallpaperPoolOnInterval;
+
+  /// No description provided for @wallpaperPoolPeriod.
+  ///
+  /// In zh, this message translates to:
+  /// **'更换间隔（秒）'**
+  String get wallpaperPoolPeriod;
+
+  /// No description provided for @wallpaperDirect.
+  ///
+  /// In zh, this message translates to:
+  /// **'直接用原图'**
+  String get wallpaperDirect;
+
+  /// No description provided for @wallpaperDirectFooter.
+  ///
+  /// In zh, this message translates to:
+  /// **'不拷贝，不限制大小和格式'**
+  String get wallpaperDirectFooter;
+
+  /// No description provided for @wallpaperPoolEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个文件夹里没有能用的图片'**
+  String get wallpaperPoolEmpty;
+
+  /// No description provided for @wallpaperContain.
+  ///
+  /// In zh, this message translates to:
+  /// **'整图显示'**
+  String get wallpaperContain;
+
+  /// No description provided for @wallpaperDarken.
+  ///
+  /// In zh, this message translates to:
+  /// **'压黑'**
+  String get wallpaperDarken;
+
+  /// No description provided for @wallpaperFit.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示方式'**
+  String get wallpaperFit;
+
+  /// No description provided for @wallpaperFitCover.
+  ///
+  /// In zh, this message translates to:
+  /// **'铺满'**
+  String get wallpaperFitCover;
+
+  /// No description provided for @wallpaperFitContain.
+  ///
+  /// In zh, this message translates to:
+  /// **'整图'**
+  String get wallpaperFitContain;
+
+  /// No description provided for @wallpaperGuardAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动'**
+  String get wallpaperGuardAuto;
+
+  /// No description provided for @wallpaperGuardTextOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'只调文字'**
+  String get wallpaperGuardTextOnly;
+
+  /// No description provided for @wallpaperGuardOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get wallpaperGuardOff;
+
+  /// No description provided for @wallpaperGuardTextOnlyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'照片保持原样，只把看不清的文字颜色挪深或挪浅'**
+  String get wallpaperGuardTextOnlyHint;
+
+  /// No description provided for @wallpaperGuardOffHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'照片和文字都不动，黑底黑字会看不清'**
+  String get wallpaperGuardOffHint;
+
+  /// No description provided for @wallpaperDoubleTap.
+  ///
+  /// In zh, this message translates to:
+  /// **'双击换图'**
+  String get wallpaperDoubleTap;
+
+  /// No description provided for @wallpaperDoubleTapHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在首页或对话上双击，换下一张'**
+  String get wallpaperDoubleTapHint;
+
+  /// No description provided for @wallpaperOnlyFavorites.
+  ///
+  /// In zh, this message translates to:
+  /// **'只轮换收藏'**
+  String get wallpaperOnlyFavorites;
+
+  /// No description provided for @wallpaperOnlyFavoritesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭则在文件夹里随机'**
+  String get wallpaperOnlyFavoritesHint;
+
+  /// No description provided for @wallpaperFavorite.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏这一张'**
+  String get wallpaperFavorite;
+
+  /// No description provided for @wallpaperFavoriteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只轮换收藏时，范围就是这些'**
+  String get wallpaperFavoriteHint;
+
+  /// No description provided for @wallpaperTextShadow.
+  ///
+  /// In zh, this message translates to:
+  /// **'文字阴影'**
+  String get wallpaperTextShadow;
+
+  /// No description provided for @wallpaperTextShadowHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'壁纸在时给文字加一层阴影，深色照片上更清楚'**
+  String get wallpaperTextShadowHint;
+
+  /// No description provided for @wallpaperTextShadowOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关'**
+  String get wallpaperTextShadowOff;
+
+  /// No description provided for @wallpaperTextShadowLight.
+  ///
+  /// In zh, this message translates to:
+  /// **'轻'**
+  String get wallpaperTextShadowLight;
+
+  /// No description provided for @wallpaperTextShadowStrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'强'**
+  String get wallpaperTextShadowStrong;
 
   /// No description provided for @webTitle.
   ///

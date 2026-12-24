@@ -39996,8 +39996,7 @@ class L10nEn extends L10n {
   String get wallpaperGuard => 'Keep text readable';
 
   @override
-  String get wallpaperGuardHint =>
-      'Off: blur and brightness follow the sliders exactly, and at 0 you get the original picture';
+  String get wallpaperGuardHint => 'The picture gets a veil where needed, and faint text colours move';
 
   @override
   String get wallpaperGuardMotionHint =>
@@ -40054,7 +40053,7 @@ class L10nEn extends L10n {
   String get wallpaperOverLimit => 'The file is over 30 MB';
 
   @override
-  String get wallpaperUnsupported => 'Use a PNG, JPEG, WebP or GIF';
+  String get wallpaperUnsupported => 'Use a PNG, JPEG or WebP';
 
   @override
   String get wallpaperUnsupportedMedia => 'Use a PNG, JPEG, WebP, GIF or MP4';
@@ -40095,7 +40094,100 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwWallpaper =>
-      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper,video wallpaper,mp4,wallpaper sound';
+      'background,background image,chat background,custom background,backdrop,blur,photo,animated,gif,live wallpaper';
+
+  @override
+  String get wallpaperPoolDirectory => 'Wallpaper folder';
+
+  @override
+  String get wallpaperPoolNone => 'No folder chosen';
+
+  @override
+  String get wallpaperPoolChange => 'Another one';
+
+  @override
+  String get wallpaperPoolOnLaunch => 'At every launch';
+
+  @override
+  String get wallpaperPoolOnChat => 'When switching chats';
+
+  @override
+  String get wallpaperPoolOnInterval => 'On a timer';
+
+  @override
+  String get wallpaperPoolPeriod => 'Interval (seconds)';
+
+  @override
+  String get wallpaperDirect => 'Use the original file';
+
+  @override
+  String get wallpaperDirectFooter => 'No copy, no size or format limits';
+
+  @override
+  String get wallpaperPoolEmpty => 'No usable pictures in that folder';
+
+  @override
+  String get wallpaperContain => 'Fit whole picture';
+
+  @override
+  String get wallpaperDarken => 'Darken';
+
+  @override
+  String get wallpaperFit => 'Fit';
+
+  @override
+  String get wallpaperFitCover => 'Fill';
+
+  @override
+  String get wallpaperFitContain => 'Whole';
+
+  @override
+  String get wallpaperGuardAuto => 'Auto';
+
+  @override
+  String get wallpaperGuardTextOnly => 'Text only';
+
+  @override
+  String get wallpaperGuardOff => 'Off';
+
+  @override
+  String get wallpaperGuardTextOnlyHint => 'The picture stays as it is; only faint text colours move';
+
+  @override
+  String get wallpaperGuardOffHint => 'Neither moves: dark text on a dark picture will be hard to read';
+
+  @override
+  String get wallpaperDoubleTap => 'Double-tap to change';
+
+  @override
+  String get wallpaperDoubleTapHint => 'Double-tap the home or a chat for the next picture';
+
+  @override
+  String get wallpaperOnlyFavorites => 'Only favorites';
+
+  @override
+  String get wallpaperOnlyFavoritesHint => 'Off: random from the whole folder';
+
+  @override
+  String get wallpaperFavorite => 'Favorite this one';
+
+  @override
+  String get wallpaperFavoriteHint => 'With only-favorites on, these are the pool';
+
+  @override
+  String get wallpaperTextShadow => 'Text shadow';
+
+  @override
+  String get wallpaperTextShadowHint => 'Adds a shadow under text while a wallpaper is showing';
+
+  @override
+  String get wallpaperTextShadowOff => 'Off';
+
+  @override
+  String get wallpaperTextShadowLight => 'Light';
+
+  @override
+  String get wallpaperTextShadowStrong => 'Strong';
 
   @override
   String get webTitle => 'DSH Web';

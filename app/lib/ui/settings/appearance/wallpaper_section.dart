@@ -28,6 +28,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
@@ -36,9 +37,11 @@ import '../../../state/wallpaper_state.dart';
 import '../../../wallpaper/custom_wallpaper.dart';
 import '../../../wallpaper/wallpaper_frames.dart';
 import '../../../wallpaper/wallpaper_look.dart';
+import '../../../wallpaper/wallpaper_pool.dart';
 import '../../../wallpaper/wallpaper_render.dart';
 import '../../../wallpaper/wallpaper_video.dart';
 import '../../common/brief_notice.dart';
+import '../../workspace/directory_picker.dart' show showDirectoryPicker;
 import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../launch/launch_overlay.dart' show LaunchUnder;
@@ -148,11 +151,37 @@ class _WallpaperSectionState extends ConsumerState<WallpaperSection> {
     if (text != null) messenger?.showBriefNotice(text);
   }
 
+  /// 壁纸文件夹: the folder browser the workspace already uses.
+  Future<void> _choosePoolDirectory() async {
+    final title = context.l10n.wallpaperPoolDirectory;
+    final directory = await showDirectoryPicker(context, title: title);
+    if (directory == null || directory.isEmpty) return;
+    await ref.read(wallpaperPoolProvider.notifier).setDirectory(directory);
+    await _changeFromPool();
+  }
+
+  /// 「换一张」: every tap counts, so it skips the cooldown.
+  Future<void> _changeFromPool() async {
+    final l10n = context.l10n;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final changed = await ref.read(customWallpaperProvider.notifier).rotate(force: true);
+    messenger?.showBriefNotice(changed ? l10n.wallpaperChanged : l10n.wallpaperPoolEmpty);
+  }
+
+  Future<void> _togglePool(WallpaperPoolTrigger trigger, bool on) =>
+      ref.read(wallpaperPoolProvider.notifier).toggle(trigger, on);
+
+  Future<void> _setPoolSeconds(int value) => ref.read(wallpaperPoolProvider.notifier).setSeconds(value);
+
+  Future<void> _toggleDirect(bool on) => ref.read(wallpaperPoolProvider.notifier).setDirect(on);
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final stored = ref.watch(customWallpaperProvider).value;
     final notifier = ref.read(customWallpaperProvider.notifier);
+    // 壁纸池：文件夹、三个触发、间隔、上一张。
+    final pool = ref.watch(wallpaperPoolProvider).value ?? const WallpaperPool();
     final wallpaper = _draft ?? stored;
     final on = stored != null && stored.on;
     final brightness = Theme.of(context).brightness;
@@ -246,15 +275,57 @@ class _WallpaperSectionState extends ConsumerState<WallpaperSection> {
                   unawaited(notifier.setTone(brightness, v));
                 },
               ),
-              SettingsSwitchTile(
+              // 铺满 / 整图: two buttons, the one in use lit. 铺满 crops the edges, 整图 keeps
+              // the whole picture with the page's colour in the letterbox.
+              SettingsSegmentTile<bool>(
+                key: const ValueKey('wallpaper-fit'),
+                title: l10n.wallpaperFit,
+                segments: [
+                  PillSegment(false, l10n.wallpaperFitCover),
+                  PillSegment(true, l10n.wallpaperFitContain),
+                ],
+                selected: stored?.contain ?? false,
+                onChanged: (v) => unawaited(notifier.setContain(v)),
+              ),
+              WallpaperSliderRow(
+                key: const ValueKey('wallpaper-darken'),
+                title: l10n.wallpaperDarken,
+                value: wallpaper?.darken ?? 0,
+                onChanged: (v) => setState(() => _draft = (_draft ?? stored)?.copyWith(darken: v)),
+                onChangeEnd: (v) {
+                  setState(() => _draft = null);
+                  unawaited(notifier.setDarken(v));
+                },
+              ),
+              // 文字保护: 自动（叠纱 + 调文字色）/ 只调文字（图不动）/ 关闭。
+              SettingsSegmentTile<WallpaperGuard>(
                 key: const ValueKey('wallpaper-guard'),
                 title: l10n.wallpaperGuard,
-                // A playing picture gets no veil, only its text colours; unguarded, not those either.
-                subtitle: stored != null && stored.guard && onDevice.plays(stored)
-                    ? l10n.wallpaperGuardMotionHint
-                    : l10n.wallpaperGuardHint,
-                value: stored?.guard ?? true,
+                subtitle: switch (stored?.guard ?? WallpaperGuard.auto) {
+                  WallpaperGuard.auto => l10n.wallpaperGuardHint,
+                  WallpaperGuard.textOnly => l10n.wallpaperGuardTextOnlyHint,
+                  WallpaperGuard.off => l10n.wallpaperGuardOffHint,
+                },
+                segments: [
+                  PillSegment(WallpaperGuard.auto, l10n.wallpaperGuardAuto),
+                  PillSegment(WallpaperGuard.textOnly, l10n.wallpaperGuardTextOnly),
+                  PillSegment(WallpaperGuard.off, l10n.wallpaperGuardOff),
+                ],
+                selected: stored?.guard ?? WallpaperGuard.auto,
                 onChanged: (v) => unawaited(notifier.setGuard(v)),
+              ),
+              // 文字阴影：深色照片上给文字加一层阴影，比只调颜色更立得住。
+              SettingsSegmentTile<int>(
+                key: const ValueKey('wallpaper-text-shadow'),
+                title: l10n.wallpaperTextShadow,
+                subtitle: l10n.wallpaperTextShadowHint,
+                segments: [
+                  PillSegment(0, l10n.wallpaperTextShadowOff),
+                  PillSegment(1, l10n.wallpaperTextShadowLight),
+                  PillSegment(2, l10n.wallpaperTextShadowStrong),
+                ],
+                selected: (pool.textShadow).clamp(0, 2),
+                onChanged: (v) => unawaited(ref.read(wallpaperPoolProvider.notifier).setTextShadow(v)),
               ),
               if (stored != null && (stored.video || onDevice.playable(stored)))
                 SettingsSwitchTile(
@@ -284,11 +355,160 @@ class _WallpaperSectionState extends ConsumerState<WallpaperSection> {
           ),
         ),
         SettingsTile(
+          key: const ValueKey('wallpaper-pool-directory'),
+          title: l10n.wallpaperPoolDirectory,
+          subtitle: pool.directory.isEmpty ? l10n.wallpaperPoolNone : pool.directory,
+          onTap: () => unawaited(_choosePoolDirectory()),
+        ),
+        SettingsTile(
+          key: const ValueKey('wallpaper-pool-change'),
+          title: l10n.wallpaperPoolChange,
+          onTap: () => unawaited(_changeFromPool()),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-launch'),
+          title: l10n.wallpaperPoolOnLaunch,
+          value: pool.has(WallpaperPoolTrigger.launch),
+          onChanged: (on) => unawaited(_togglePool(WallpaperPoolTrigger.launch, on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-chat'),
+          title: l10n.wallpaperPoolOnChat,
+          value: pool.has(WallpaperPoolTrigger.chat),
+          onChanged: (on) => unawaited(_togglePool(WallpaperPoolTrigger.chat, on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-interval'),
+          title: l10n.wallpaperPoolOnInterval,
+          value: pool.has(WallpaperPoolTrigger.interval),
+          onChanged: (on) => unawaited(_togglePool(WallpaperPoolTrigger.interval, on)),
+        ),
+        WallpaperPoolPeriodSlider(
+          key: const ValueKey('wallpaper-pool-period'),
+          seconds: pool.seconds,
+          enabled: pool.has(WallpaperPoolTrigger.interval),
+          onChanged: (value) => unawaited(_setPoolSeconds(value)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-direct'),
+          title: l10n.wallpaperDirect,
+          subtitle: l10n.wallpaperDirectFooter,
+          value: pool.direct,
+          onChanged: (on) => unawaited(_toggleDirect(on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-double-tap'),
+          title: l10n.wallpaperDoubleTap,
+          subtitle: l10n.wallpaperDoubleTapHint,
+          value: pool.doubleTap,
+          onChanged: (on) => unawaited(ref.read(wallpaperPoolProvider.notifier).setDoubleTap(on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('wallpaper-pool-only-favorites'),
+          title: l10n.wallpaperOnlyFavorites,
+          subtitle: l10n.wallpaperOnlyFavoritesHint,
+          value: pool.onlyFavorites,
+          onChanged: pool.favorites.isEmpty
+              ? null
+              : (on) => unawaited(ref.read(wallpaperPoolProvider.notifier).setOnlyFavorites(on)),
+        ),
+        if (stored != null)
+          SettingsSwitchTile(
+            key: const ValueKey('wallpaper-favorite'),
+            title: l10n.wallpaperFavorite,
+            subtitle: l10n.wallpaperFavoriteHint,
+            value: pool.favorites.contains(stored.path),
+            onChanged: (on) => unawaited(ref.read(wallpaperPoolProvider.notifier).toggleFavorite(stored.path)),
+          ),
+        SettingsTile(
           key: const ValueKey('wallpaper-preview'),
           title: l10n.wallpaperPreview,
           onTap: () => unawaited(showWallpaperPreview(context)),
         ),
       ],
+    );
+  }
+}
+
+class WallpaperPoolPeriodSlider extends StatelessWidget {
+  const WallpaperPoolPeriodSlider({
+    super.key,
+    required this.seconds,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final int seconds;
+  final bool enabled;
+  final ValueChanged<int> onChanged;
+
+  /// 滑块位置（0–1）与秒数的换算：对数刻度。
+  static double toSlider(int seconds) {
+    final lo = math.log(WallpaperPool.minSeconds);
+    final hi = math.log(WallpaperPool.maxSeconds);
+    return ((math.log(seconds.clamp(WallpaperPool.minSeconds, WallpaperPool.maxSeconds)) - lo) / (hi - lo)).clamp(0.0, 1.0);
+  }
+
+  static int fromSlider(double value) {
+    final lo = math.log(WallpaperPool.minSeconds);
+    final hi = math.log(WallpaperPool.maxSeconds);
+    final seconds = math.exp(lo + value.clamp(0.0, 1.0) * (hi - lo)).round();
+    // 短间隔按秒取整，长间隔取 5 秒台阶，方便停在整数值上。
+    return seconds <= 60 ? seconds : (seconds / 5).round() * 5;
+  }
+
+  /// 「10 秒」「1 分 30 秒」「10 分」。
+  static String label(int seconds) {
+    if (seconds < 60) return '$seconds 秒';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return s == 0 ? '$m 分' : '$m 分 $s 秒';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(SettingsMetrics.inset, 14, SettingsMetrics.inset, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(context.l10n.wallpaperPoolPeriod, style: settingsTitleStyle(context))),
+                const SizedBox(width: 12),
+                Text(
+                  label(seconds),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: enabled ? scheme.onSurfaceVariant : scheme.onSurfaceVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Semantics(
+              label: context.l10n.wallpaperPoolPeriod,
+              child: Slider(
+                value: toSlider(seconds),
+                padding: EdgeInsets.zero,
+                activeColor: enabled ? scheme.onSurfaceVariant : scheme.onSurfaceVariant.withValues(alpha: 0.3),
+                inactiveColor: scheme.onSurface.withValues(alpha: 0.1),
+                onChanged: enabled
+                    ? (raw) {
+                        final next = fromSlider(raw);
+                        if (next == seconds) return;
+                        HapticFeedback.selectionClick();
+                        onChanged(next);
+                      }
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -562,7 +782,8 @@ class _CustomMini extends StatelessWidget {
       final theme = Theme.of(context);
       body = _Screen(
         child: Theme(
-          data: custom.guard ? WallpaperLook.of(context).guardTheme(theme) : theme,
+          // 三档：auto / textOnly 都调文字色，只有 off 不动。
+          data: custom.guard != WallpaperGuard.off ? WallpaperLook.of(context).guardTheme(theme) : theme,
           child: Stack(
             fit: StackFit.expand,
             children: [
