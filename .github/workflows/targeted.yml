@@ -1,0 +1,142 @@
+# Runs only what a change touches.
+#
+# CI runs the whole suite because a landing has to be proven whole; that is
+# twenty-odd runners and ten minutes. A two-file fix does not need that, and
+# GitHub has no way to rerun a subset on a new commit: `rerun --failed` replays
+# the old SHA, so it would test the code before the fix. This workflow is the
+# narrow lane — pass the files you changed, get one or two jobs.
+#
+#   gh workflow run targeted.yml --ref main -f flutter_tests="test/settings" -f analyze=true
+#   gh workflow run targeted.yml --ref main -f node_tests="runtime/tests/usage-bridge.test.mjs"
+#
+# A targeted run is evidence, not a gate: land on a full CI.
+
+name: Targeted
+
+on:
+  workflow_dispatch:
+    inputs:
+      flutter_tests:
+        description: 'Flutter test files or directories, space-separated (e.g. "test/settings test/phone")'
+        type: string
+        required: false
+        default: ''
+      node_tests:
+        description: 'Node test files, space-separated (e.g. "runtime/tests/usage-bridge.test.mjs")'
+        type: string
+        required: false
+        default: ''
+      analyze:
+        description: 'Also run flutter analyze'
+        type: boolean
+        required: false
+        default: false
+      shells:
+        description: 'Install fish and zsh (test/remote/ssh_* tests need them)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: targeted-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.7
+  NODE_VERSION: 24.23.0
+  TZ: Asia/Shanghai
+
+jobs:
+  node:
+    if: inputs.node_tests != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Run the named node tests
+        run: node --test ${{ inputs.node_tests }}
+
+  flutter:
+    if: inputs.flutter_tests != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Same font inputs as ci.yml: a golden drawn with another glyph version is a false red.
+      DSH_TEST_FONT_DIR: /usr/share/fonts/opentype/noto
+      NOTO_CJK_VERSION: 1:20230817+repack1-3
+      NOTO_EMOJI_VERSION: v2.051
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Restore the fonts the goldens were drawn with
+        id: fonts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/test-fonts
+          key: test-fonts-${{ env.NOTO_CJK_VERSION }}-${{ env.NOTO_EMOJI_VERSION }}
+      - name: Download the fonts
+        if: steps.fonts.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -q
+          apt-get download fonts-noto-cjk="$NOTO_CJK_VERSION" fonts-noto-cjk-extra="$NOTO_CJK_VERSION"
+          for deb in fonts-noto-cjk*.deb; do dpkg-deb -x "$deb" unpacked; done
+          mkdir -p ~/test-fonts
+          cp unpacked/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold,Light}.ttc ~/test-fonts/
+          curl -fsSL --retry 3 -o ~/test-fonts/NotoColorEmoji.ttf "https://raw.githubusercontent.com/googlefonts/noto-emoji/$NOTO_EMOJI_VERSION/fonts/NotoColorEmoji.ttf"
+          echo "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b  $HOME/test-fonts/NotoColorEmoji.ttf" | sha256sum -c -
+      - name: Save the fonts
+        if: steps.fonts.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/test-fonts
+          key: ${{ steps.fonts.outputs.cache-primary-key }}
+      - name: Install the fonts
+        run: |
+          sudo install -Dm644 -t "$DSH_TEST_FONT_DIR" ~/test-fonts/NotoSansCJK-*.ttc
+          sudo install -Dm644 ~/test-fonts/NotoColorEmoji.ttf /usr/share/fonts/noto/NotoColorEmoji.ttf
+      - name: Install the account shells
+        if: inputs.shells
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends fish zsh
+      - run: flutter pub get --enforce-lockfile
+      - name: Run the named flutter tests
+        run: flutter test --no-pub --concurrency=4 --reporter github ${{ inputs.flutter_tests }}
+
+  analyze:
+    if: inputs.analyze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub

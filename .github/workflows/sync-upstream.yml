@@ -1,0 +1,229 @@
+# Manual upstream sync for this fork.
+#
+# How fork work survives a merge:
+#   - files only the fork has are untouched: a merge never deletes a path the
+#     other side does not know about;
+#   - edits land line by line, so upstream changes elsewhere in a file the fork
+#     also edits are kept on both sides;
+#   - only overlapping hunks conflict. `safe` stops there and leaves main alone;
+#     `prefer-fork` takes the fork side of those hunks and reports every file it
+#     overrode, so upstream's version of that hunk is a review item, not a
+#     silent loss.
+#
+# Either way `scripts/check-fork-symbols.sh` runs after the merge and aborts the
+# whole thing if a fork feature is gone. Nothing is built or published here.
+name: Sync upstream
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_repo:
+        description: Upstream repository, owner/name
+        required: false
+        default: ccch1mneyyy/dsh-Go
+        type: string
+      strategy:
+        description: safe stops on conflicts; prefer-fork keeps the fork side of them
+        required: false
+        default: safe
+        type: choice
+        options:
+          - safe
+          - prefer-fork
+      dry_run:
+        description: Merge and report only, do not commit or push
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream main into this fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch upstream
+        env:
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+        run: |
+          set -euo pipefail
+          git config user.name "dsh-go-sync"
+          git config user.email "sync@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream main
+
+      - name: How far behind
+        id: check
+        run: |
+          set -euo pipefail
+          behind=$(git rev-list --count HEAD..upstream/main)
+          echo "behind=$behind" >> "$GITHUB_OUTPUT"
+          echo "upstream/main is ${behind} commit(s) ahead of this fork"
+          if [ "$behind" = "0" ]; then
+            echo "Already up to date." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # A dry probe: merge-tree computes the result without touching the work
+      # tree, so the conflict list is known before anything is merged.
+      - name: Probe conflicts
+        id: probe
+        if: steps.check.outputs.behind != '0'
+        run: |
+          set -euo pipefail
+          set +e
+          git merge-tree --write-tree --name-only HEAD upstream/main > /tmp/mt.txt 2>/tmp/mt.err
+          rc=$?
+          set -e
+          if [ "$rc" -gt 1 ]; then
+            cat /tmp/mt.err >&2
+            echo "::error::git merge-tree failed with $rc"
+            exit "$rc"
+          fi
+          # merge-tree prints "Auto-merging …", "CONFLICT …" and "warning: …" progress
+          # lines after the real conflicted paths on stdout; keep only the paths.
+          conflicts=$(tail -n +2 /tmp/mt.txt | sed '/^$/d' \
+            | grep -vE '^(Auto-merging|CONFLICT|warning:)' || true)
+          count=$(printf '%s' "$conflicts" | grep -c . || true)
+          if [ "$rc" -eq 1 ] && [ "$count" -eq 0 ]; then
+            conflicts="(merge-tree reported a conflict but named no file; read the log above)"
+            count=1
+          fi
+          echo "count=${count}" >> "$GITHUB_OUTPUT"
+          {
+            echo "conflicts<<CONFLICT_EOF"
+            printf '%s\n' "$conflicts"
+            echo "CONFLICT_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "${count} conflicting file(s)"
+
+      - name: Stop on conflicts
+        if: steps.check.outputs.behind != '0' && inputs.strategy == 'safe' && steps.probe.outputs.count != '0'
+        env:
+          CONFLICTS: ${{ steps.probe.outputs.conflicts }}
+        run: |
+          {
+            echo "## Upstream merge stopped on conflicts"
+            echo ""
+            echo "This fork and upstream/main disagree in:"
+            echo ""
+            echo "${CONFLICTS}" | sed 's/^/  - /'
+            echo ""
+            echo "main was left untouched. Either resolve locally, or re-run this"
+            echo "workflow with \`strategy: prefer-fork\` to keep the fork side of"
+            echo "these hunks and get the overridden files listed for review."
+            echo ""
+            echo '```'
+            echo "git fetch upstream main"
+            echo "git merge upstream/main"
+            echo "# resolve, then: git push origin main"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::merge conflicts; see the job summary for the file list"
+          exit 1
+
+      # --no-commit so the fork-symbol gate below can still abort the merge.
+      - name: Merge upstream
+        if: steps.check.outputs.behind != '0' && (inputs.strategy != 'safe' || steps.probe.outputs.count == '0')
+        env:
+          STRATEGY: ${{ inputs.strategy }}
+        run: |
+          set -euo pipefail
+          extra=()
+          [ "$STRATEGY" = "prefer-fork" ] && extra+=(-X ours)
+          if ! git merge --no-ff --no-commit "${extra[@]}" upstream/main; then
+            git merge --abort || true
+            {
+              echo "## Merge needs a human"
+              echo ""
+              echo "\`-X ours\` settles hunk conflicts only; this was a modify/delete"
+              echo "or rename conflict, which no merge option resolves safely."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::merge could not be completed automatically"
+            exit 1
+          fi
+
+      # Keep the fork's own workflows: a merge that rewrites .github/workflows/*
+      # cannot be pushed by GITHUB_TOKEN ("refusing to allow a GitHub App to
+      # create or update workflow ... without workflows permission"). Upstream's
+      # CI changes do not apply to this fork anyway (push trigger removed,
+      # job filter, fork gate, Node pin, XDG fallback).
+      - name: Keep the fork's own workflows
+        run: |
+          set -euo pipefail
+          if [ -d .github/workflows ]; then
+            git checkout HEAD -- .github/workflows 2>/dev/null || true
+            # Files upstream added under .github/workflows are not in HEAD, so the
+            # checkout above leaves them staged; drop them too.
+            added=$(git diff --cached --name-only --diff-filter=A -- .github/workflows || true)
+            if [ -n "$added" ]; then
+              printf '%s\n' "$added" | while IFS= read -r f; do
+                [ -n "$f" ] || continue
+                git rm --cached -q -- "$f" || true
+                rm -f -- "$f" || true
+                echo "  dropped upstream workflow: $f"
+              done
+            fi
+            echo "fork workflows kept; upstream workflow changes not merged"
+          fi
+
+      - name: Fork features still present
+        run: |
+          set -euo pipefail
+          if ! bash scripts/check-fork-symbols.sh; then
+            git merge --abort || true
+            echo "::error::a fork feature is missing after the merge; aborted, main untouched"
+            exit 1
+          fi
+
+      - name: What lands
+        if: steps.check.outputs.behind != '0'
+        env:
+          STRATEGY: ${{ inputs.strategy }}
+          CONFLICTS: ${{ steps.probe.outputs.conflicts }}
+          CONFLICT_COUNT: ${{ steps.probe.outputs.count }}
+        run: |
+          set -euo pipefail
+          git --no-pager diff --stat HEAD
+          {
+            echo "## Merge result"
+            echo ""
+            echo "- strategy: \`$STRATEGY\`"
+            echo "- upstream commits: $(git rev-list --count HEAD..upstream/main)"
+            echo "- conflicting files: ${CONFLICT_COUNT}"
+            echo ""
+            if [ "$STRATEGY" = "prefer-fork" ] && [ -n "${CONFLICTS}" ]; then
+              echo "These files had overlapping hunks; the fork side was kept, so"
+              echo "upstream's version of those hunks still needs a review:"
+              echo ""
+              echo "${CONFLICTS}" | sed 's/^/  - /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push
+        if: steps.check.outputs.behind != '0' && inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git commit --no-edit
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" HEAD:${{ github.ref_name }}
+          echo "Merged $(git rev-parse --short HEAD) into main." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dry run summary
+        if: steps.check.outputs.behind != '0' && inputs.dry_run == true
+        run: |
+          echo "Dry run: nothing was committed or pushed." >> "$GITHUB_STEP_SUMMARY"

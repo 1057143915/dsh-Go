@@ -1,0 +1,28 @@
+# Runs only scripts/check-fork-symbols.sh — the fork-feature gate that otherwise
+# runs inside sync-upstream after a merge. Use it to verify a branch still has
+# every fork-only feature symbol before/after any change, without a full CI.
+#
+#   gh workflow run fork-gate.yml --ref feat/root-engine
+name: Fork gate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: check-fork-symbols.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run the fork-symbol gate
+        run: |
+          set -euo pipefail
+          echo "branch: $GITHUB_REF_NAME @ $GITHUB_SHA"
+          bash scripts/check-fork-symbols.sh
+          echo "fork gate: PASS"

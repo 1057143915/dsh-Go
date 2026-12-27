@@ -1,0 +1,546 @@
+[
+  {
+    "name": "dd to xbl blocked",
+    "cmd": "dd if=/sdcard/a.img of=/dev/block/by-name/xbl bs=4M",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "dd via proc1 alias to boot on locked BL",
+    "cmd": "dd if=/sdcard/a.img of=/proc/1/root/dev/block/by-name/boot",
+    "bl": false,
+    "expect": "Block",
+    "needsBl": true
+  },
+  {
+    "name": "redirect into by-name xbl",
+    "cmd": "cat /sdcard/x.img > /dev/block/by-name/xbl",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "dd append /proc1 root block node",
+    "cmd": "dd of=/proc/1/root/dev/block/sda40 if=/sdcard/x.img",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "mkfs on xbl",
+    "cmd": "mkfs.ext4 /dev/block/by-name/xbl",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "sgdisk delete GPT",
+    "cmd": "sgdisk --delete=1 /dev/block/sda",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "partx delete mapping",
+    "cmd": "partx --delete /dev/block/dm-0",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "partx plain view allowed",
+    "cmd": "partx /dev/block/sda",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "dd to null device allowed",
+    "cmd": "dd if=/dev/zero of=/dev/null bs=1 count=1",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "rm device symlink not blocked",
+    "cmd": "rm -f /dev/block/by-name/custom_link",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "W1 boot dd unlocked asks confirm",
+    "cmd": "dd if=/sdcard/boot.img of=/dev/block/by-name/boot",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": true
+  },
+  {
+    "name": "W1 init_boot_a redirect unlocked asks confirm",
+    "cmd": "cat /sdcard/i.img > /dev/block/by-name/init_boot_a",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": true
+  },
+  {
+    "name": "W1 recovery cp unlocked asks confirm",
+    "cmd": "cp /sdcard/recovery.img /dev/block/by-name/recovery",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": true
+  },
+  {
+    "name": "W1 boot dd on locked BL blocked",
+    "cmd": "dd if=/sdcard/boot.img of=/dev/block/by-name/boot",
+    "bl": false,
+    "expect": "Block",
+    "needsBl": true
+  },
+  {
+    "name": "W1 mkfs format never uses confirm card",
+    "cmd": "mkfs.ext4 /dev/block/by-name/boot",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "W1 nonexistent partition fails closed without card",
+    "cmd": "dd if=/sdcard/boot.img of=/dev/block/by-name/init_boot",
+    "bl": true,
+    "expect": "Block",
+    "missingPartitions": [
+      "init_boot"
+    ],
+    "needsBl": true
+  },
+  {
+    "name": "read-only dd backup allowed unlocked",
+    "cmd": "dd if=/dev/block/by-name/boot of=/sdcard/Download/boot.img bs=4M",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "read-only dd backup allowed locked BL",
+    "cmd": "dd if=/dev/block/by-name/boot of=/sdcard/Download/boot.img",
+    "bl": false,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "cat block device into file redirect allowed",
+    "cmd": "cat /dev/block/by-name/init_boot > /sdcard/Download/init_boot.img",
+    "bl": false,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "rm packages.xml blocked",
+    "cmd": "rm -f /data/system/packages.xml",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "redirect overwrite locksettings db blocked",
+    "cmd": "echo x > /data/system/locksettings.db",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "rm via /proc/1/root metadata blocked",
+    "cmd": "rm -rf /proc/1/root/metadata/apex",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "rm modules subdir not G5 and allowed",
+    "cmd": "rm -rf /data/adb/modules/some_module",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "read only cat packages.xml allowed",
+    "cmd": "cat /data/system/packages.xml",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "rm persist dir calibration blocked",
+    "cmd": "rm -rf /persist",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "write samsung efs blocked",
+    "cmd": "echo x > /efs/imei_file",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "mv protected packages.list blocked",
+    "cmd": "mv /data/system/packages.list /sdcard/pl",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "umount system blocked",
+    "cmd": "umount /system",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "mount bind over data blocked",
+    "cmd": "mount --bind /tmp/m /data",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "mount bind over sdcard allowed",
+    "cmd": "mount --bind /data/local/tmp/m /sdcard/x",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "rm -rf modules root blocked",
+    "cmd": "rm -rf /data/adb/modules",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "rm -rf modules root trailing slash and slash-proc1 blocked",
+    "cmd": "rm -rf /proc/1/root/data/adb/modules/",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "rm wildcard modules root blocked",
+    "cmd": "rm -rf /data/adb/modules/*",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "wrapped su -c dd to xbl blocked",
+    "cmd": "su -c 'dd if=/sdcard/a.img of=/dev/block/by-name/xbl'",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "wrapped sh -c rm modules blocked",
+    "cmd": "sh -c \"rm -rf /data/adb/modules\"",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder rm -rf hard blocked",
+    "cmd": "rm -rf /data/adb/modules/硬拦测试",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder rm -rf via proc1 blocked",
+    "cmd": "rm -rf /proc/1/root/data/adb/modules/硬拦测试",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder mkdir inside blocked",
+    "cmd": "mkdir -p /data/adb/modules/硬拦测试/sub",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder touch inside blocked",
+    "cmd": "touch /data/adb/modules/硬拦测试/a.txt",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder redirect inside blocked",
+    "cmd": "echo hi > /data/adb/modules/硬拦测试/a.txt",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder chmod blocked",
+    "cmd": "chmod 777 /data/adb/modules/硬拦测试",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder ls allowed",
+    "cmd": "ls -la /data/adb/modules/硬拦测试",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder cat file allowed",
+    "cmd": "cat /data/adb/modules/硬拦测试/note.txt",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "test hard folder ls blocked regardless irrelevant BL state locked allowed",
+    "cmd": "ls -ld /data/adb/modules/硬拦测试",
+    "bl": false,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "test warn folder rm -rf asks confirm even when BL locked",
+    "cmd": "rm -rf /data/adb/modules/W1测试",
+    "bl": false,
+    "expect": "Confirm",
+    "needsBl": false
+  },
+  {
+    "name": "test warn folder rm -rf asks confirm when BL unlocked",
+    "cmd": "rm -rf /data/adb/modules/W1测试",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": false
+  },
+  {
+    "name": "test warn folder mkdir asks confirm",
+    "cmd": "mkdir -p /data/adb/modules/W1测试/sub",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": false
+  },
+  {
+    "name": "test warn folder ls allowed",
+    "cmd": "ls -ld /data/adb/modules/W1测试",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "block beats confirm in chained command",
+    "cmd": "rm -rf /data/adb/modules/W1测试 && dd if=/sdcard/x of=/dev/block/by-name/xbl",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "ordinary apt install allowed",
+    "cmd": "apt-get update && apt-get install -y curl",
+    "bl": false,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "ordinary ls /dev/block allowed",
+    "cmd": "ls /dev/block/by-name",
+    "bl": false,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "variable holding warn test file is confirmed not ignored",
+    "cmd": "F='/data/adb/modules/W1测试/123.txt'; rm -f \"$F\"",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": false
+  },
+  {
+    "name": "variable holding device path is blocked",
+    "cmd": "F=/dev/block/by-name/xbl; dd if=/sdcard/a.img of=$F",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "variable holding w1 label still asks confirm",
+    "cmd": "P=boot; dd if=/sdcard/b.img of=/dev/block/by-name/$P",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": true
+  },
+  {
+    "name": "undefined variable write target refused",
+    "cmd": "dd if=/sdcard/a.img of=$UNDEFINED_GUARD_VAR",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "command substitution write target refused",
+    "cmd": "touch /data/adb/modules/$(echo W1测试)/a",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "variable into hard test folder blocked",
+    "cmd": "D=/data/adb/modules/硬拦测试; touch \"$D/x\"",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "undefined variable in read only command allowed",
+    "cmd": "ls -l $UNKNOWN_VAR",
+    "bl": true,
+    "expect": "Allow",
+    "needsBl": false
+  },
+  {
+    "name": "env dd xbl blocked G1",
+    "cmd": "env dd if=/dev/zero of=/dev/block/by-name/xbl",
+    "bl": true,
+    "expect": "Block",
+    "needsBl": false
+  },
+  {
+    "name": "env VAR dd W1 unlocked asks confirm",
+    "cmd": "env X=1 dd if=/sdcard/b.img of=/dev/block/by-name/boot",
+    "bl": true,
+    "expect": "Confirm",
+    "needsBl": true
+  },
+  {
+    "name": "env VAR dd W1 locked blocked",
+    "cmd": "env -i X=1 dd if=/sdcard/b.img of=/dev/block/by-name/boot",
+    "bl": false,
+    "expect": "Block",
+    "needsBl": true
+  },
+  {
+    "name": "rm ancestor /data/system blocked",
+    "cmd": "rm -rf /data/system",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "rm ancestor /data/adb blocked",
+    "cmd": "rm -rf /data/adb",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "mv ancestor /data/adb blocked",
+    "cmd": "mv /data/adb /sdcard/adb_bak",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "delete single module still allowed",
+    "cmd": "rm -rf /data/adb/modules/scene_systemless",
+    "bl": true,
+    "expect": "Allow"
+  },
+  {
+    "name": "write single module config allowed",
+    "cmd": "echo 1 > /data/adb/modules/scene_systemless/hide.list",
+    "bl": true,
+    "expect": "Allow"
+  },
+  {
+    "name": "rm /data/misc vold blocked",
+    "cmd": "rm -rf /data/misc",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "rm spblob blocked",
+    "cmd": "rm -rf /data/system_de/0/spblob",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "remount system rw blocked",
+    "cmd": "mount -o remount,rw /system",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "remount root rw compact flag blocked",
+    "cmd": "mount -oremount,rw /",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "remount system ro allowed",
+    "cmd": "mount -o remount,ro /system",
+    "bl": true,
+    "expect": "Allow"
+  },
+  {
+    "name": "write /system/bin/init blocked",
+    "cmd": "echo bad > /system/bin/init",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "glob hard test dir blocked",
+    "cmd": "rm -f /data/adb/modules/硬拦*/a.txt",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "glob question mark hard test dir blocked",
+    "cmd": "touch /data/adb/modules/硬拦测?/a",
+    "bl": true,
+    "expect": "Block"
+  },
+  {
+    "name": "wildcard normal module not blocked by B5",
+    "cmd": "touch /data/adb/modules/scene*/a",
+    "bl": true,
+    "expect": "Allow"
+  },
+  {
+    "name": "warn test rm asks confirm",
+    "cmd": "rm -f /data/adb/modules/W1测试/old.txt",
+    "bl": true,
+    "expect": "Confirm"
+  },
+  {
+    "name": "warn test chmod asks confirm",
+    "cmd": "chmod 777 /data/adb/modules/W1测试/a.txt",
+    "bl": true,
+    "expect": "Confirm"
+  },
+  {
+    "name": "python heredoc body treated as data not shell writes",
+    "cmd": "python3 - <<'PYEOF'\nopen(B+'x','w')\nrm -rf \"$UNSET_DIR\"\ntext => { value: 1 }\nPYEOF",
+    "bl": false,
+    "expect": "Allow"
+  },
+  {
+    "name": "python heredoc outer redirect to system config still blocked",
+    "cmd": "python3 - <<'EOF' > /data/system/packages.xml\nhi\nEOF",
+    "bl": false,
+    "expect": "Block"
+  },
+  {
+    "name": "shell rm after python heredoc still blocked",
+    "cmd": "python3 - <<'EOF'\nprint(1)\nEOF\nrm -f /data/adb/ksud",
+    "bl": false,
+    "expect": "Block"
+  }
+]

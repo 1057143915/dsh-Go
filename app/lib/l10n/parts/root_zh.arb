@@ -1,0 +1,69 @@
+{
+  "rootTerminalTitle": "Root 终端",
+  "rootTerminalRevokedTitle": "Root 权限已收回",
+  "rootTerminalRevokedBody": "Root 插件已停用或卸载，或引擎进入了安全模式，所有 Root 进程都已结束。重新启用 Root 插件后再打开。",
+  "rootTerminalDenied": "Root 管理器拒绝了授权",
+  "rootSettingsTitle": "Root 权限",
+  "rootSettingsProviders": "解锁来源",
+  "rootSettingsAuthorized": "Root 授权",
+  "rootSettingsAuthorizedYes": "已授权",
+  "rootSettingsAuthorizedNo": "未授权",
+  "rootSettingsAuthorizedDone": "已获得 Root 授权",
+  "rootSettingsActivePty": "运行中的 Root 终端",
+  "rootSettingsPolicy": "插件请求的确认方式",
+  "rootPolicyAskEveryTime": "每次都确认",
+  "rootPolicyAskForWrites": "只确认写入和命令",
+  "rootPolicyTimedSession": "15 分钟内免确认",
+  "rootPolicyTimedSessionUntil": "免确认至 {time}，锁屏即结束",
+  "@rootPolicyTimedSessionUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "rootSettingsBridge": "允许插件发起 Root 请求",
+  "rootSettingsBridgeHint": "关闭后插件发不出任何 Root 请求；打开时每个请求仍按上面的方式确认。",
+  "rootSettingsOpenTerminal": "打开 Root 终端",
+  "rootSettingsRevokeAll": "断开全部 Root 进程",
+  "rootSettingsRevoked": "已断开全部 Root 进程",
+  "rootSettingsFailed": "没有完成（{code}）",
+  "@rootSettingsFailed": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "rootAuthorizeRiskTitle": "把 Root 权限交给 DSH Go？",
+  "rootAuthorizeRiskBody": "Root 管理器会接着请求授权。授权后，已启用的 Root 插件能以 UID 0 读写系统文件、执行命令，每次仍按你设的方式确认。",
+  "rootAuthorizeRiskAction": "允许 Root",
+  "rootPolicyRiskTitle": "放宽 Root 请求的确认？",
+  "rootPolicyRiskBody": "插件的部分 Root 操作将不再逐条询问你，误操作可能改坏系统或泄露数据。随时可以改回每次都确认。",
+  "rootPolicyRiskAction": "放宽确认",
+  "rootTerminalRiskTitle": "打开 Root 终端？",
+  "rootTerminalRiskBody": "这是本机的 UID 0 终端，不在沙箱里。输入的每条命令都直接作用于系统，可能让手机无法启动。",
+  "rootTerminalRiskAction": "打开 Root 终端",
+  "androidShellRootRiskTitle": "让 AI Shell 用 Root 运行命令？",
+  "androidShellRootRiskBody": "AI 发起的命令将以 UID 0 执行，能改动任何系统文件。默认每条命令仍需确认（选择「始终免确认」后不再询问），确认前请看清内容。",
+  "androidShellRootRiskAction": "使用 Root",
+  "selfUpdateRootRiskTitle": "用 Root 静默安装更新？",
+  "selfUpdateRootRiskBody": "将以 UID 0 直接安装这个已校验签名的更新，不再弹出系统安装确认。Root 管理器可能会先请求授权。",
+  "selfUpdateRootRiskAction": "用 Root 安装",
+  "androidShellRootBackend": "Root",
+  "androidShellErrorRootPluginRequired": "Root 插件已停用或卸载。重新启用它，或切回 Shizuku / ADB。",
+  "androidShellErrorRootCancelled": "Root 授权已取消",
+  "androidShellErrorRootStartFailed": "Root 通道没有启动，看看 Root 管理器是否已授权",
+  "androidShellRootHint": "Root 后端以 UID 0 运行命令，默认逐条确认（「始终免确认」下不再询问）；开启无插件 Root 解锁或启用 Root 插件后可用。",
+  "androidShellConnectRoot": "连接 Root 通道",
+  "androidShellRootAvailable": "Root 插件已启用",
+  "selfUpdateRoot": "Root",
+  "selfUpdateSecurityNoteRoot": "所有方式都受签名和系统安全策略限制，不保证跳过扫描。Root 路线由已启用的 Root 插件提供，失败也不会自动换路线。",
+  "selfUpdateRootHint": "仅以 UID 0 安装校验通过的本应用更新，Root 管理器可能会请求授权。",
+  "rootUnlockWithoutPlugin": "无插件启用 Root",
+  "rootUnlockWithoutPluginHint": "不安装 Root 插件也能解锁本机 Root（Android Shell 的 Root 后端、Root 终端、Root 设置）。仍需 Root 管理器授权。",
+  "rootUnlockWithoutPluginRiskTitle": "不装插件解锁本机 Root？",
+  "rootUnlockWithoutPluginRiskBody": "解锁后，Root 终端、Root 设置与 Android Shell 的 Root 后端不再要求已启用 Root 插件；授权与确认策略仍然生效。安全模式和系统维护仍会锁定 Root。随时可以关闭，关闭会断开全部 Root 进程。",
+  "rootUnlockWithoutPluginRiskAction": "解锁 Root",
+  "rootUnlockSourceLocal": "本机设置"
+}

@@ -1,0 +1,675 @@
+# Native execution facts: upstream bash results have no producer identity for trusted, committed companion outcomes (companion-tools-runtime.test.mjs).
+--- a/node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js
+@@ -1,11 +1,653 @@
++export const dshGoCompanionResultVersion = 1;
+ import z from "@deepseek-ai/schemastery";
+ import { isAbsolute, posix, sep } from "node:path";
++import fs from "node:fs";
++import net from "node:net";
+ import { HostUnavailableError, TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError, defineTool } from "@deepseek-ai/dsh-tools";
+ import { HarnessError } from "@deepseek-ai/dsh-llm";
+ import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, remoteSandboxPolicy, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
+ import { subprocessSpawnFailure } from "@deepseek-ai/dsh-subprocess";
+ import { DSH_ENV_PREFIX, parseExitStatus } from "@deepseek-ai/dsh-shell";
+ import { z as z$1 } from "zod";
++
++// [brick-guard:pure:start]
++const BG_CARD_TITLE = "DSH Go · 风险修改确认";
++const BG_HARD_DIR = "/data/adb/modules/硬拦测试";
++const BG_WARN_DIR = "/data/adb/modules/W1测试";
++const BG_PROC1 = "/proc/1/root";
++const BG_W1 = ["boot", "init_boot", "vendor_boot", "dtbo", "vbmeta", "vbmeta_system", "recovery"];
++const BG_FORMAT_TOOLS = new Set(["mke2fs", "wipefs", "shred", "blkdiscard", "flash_erase", "nandwrite"]);
++const BG_PART_TABLE_TOOLS = new Set(["sgdisk", "fdisk", "sfdisk", "gdisk", "parted"]);
++const BG_READ_CMDS = new Set([
++	"ls", "cat", "stat", "readlink", "grep", "egrep", "fgrep", "wc", "head", "tail", "file",
++	"du", "df", "md5sum", "sha256sum", "realpath", "test", "[", "basename", "dirname",
++	"echo", "printf", "pwd", "id", "true", "false"
++]);
++const BG_G3_FILES = new Set([
++	"/data/system/packages.xml", "/data/system/packages.list",
++	"/data/system/locksettings.db", "/data/system/locksettings.db-wal", "/data/system/locksettings.db-shm",
++	"/data/adb/ksud", "/data/adb/magisk.db", "/data/adb/ksu/.allowlist", "/system/bin/init", "/system/bin/linker64"
++]);
++const BG_G3_DIRS = ["/metadata", "/data/property", "/data/adb/magisk", "/data/adb/ksu/bin", "/data/adb/ap/bin", "/efs", "/persist", "/mnt/vendor/persist", "/data/misc"];
++const BG_G3_ANCESTORS = new Set();
++for (const p of [...BG_G3_FILES, ...BG_G3_DIRS]) {
++	let cur = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
++	while (cur.length) { BG_G3_ANCESTORS.add(cur); cur = cur.includes("/") ? cur.slice(0, cur.lastIndexOf("/")) : ""; }
++}
++const BG_SPBLOB_RE = /^\/data\/system(_de\/[^/]+)?\/spblob(\/.*)?$/;
++const BG_PROTECTED_MOUNTS = new Set(["/", "/system", "/vendor", "/product", "/apex", "/data", "/metadata", "/data/adb"]);
++const BG_G1_MSG = "【已拦截·防变砖】禁止 AI 向块设备或分区表执行写入/擦除/格式化操作。如确需执行，请本人在 App 的 Root 终端中手动输入。";
++const BG_BL_MSG = "【已拦截·锁定 BL 禁写分区】当前设备 bootloader 处于锁定状态（或无法确认已解锁），在此状态下刷写分区镜像会触发 AVB 校验失败导致无法开机，禁止使用 AI 写入任何块设备分区（含 boot/init_boot 等）。如需刷写，请由本人按官方流程在电脑 fastboot 下操作，或在 App 的 Root 终端手动执行。";
++const BG_G3_MSG = "【已拦截·防变砖】禁止 AI 写入或删除系统关键配置、锁屏密码库、校准分区或 Root 核心文件。如确需修改，请本人在 Root 终端手动操作（建议先备份）。";
++const BG_G4_MSG = "【已拦截·防变砖】禁止 AI 卸载核心系统挂载点、覆盖挂载或重挂为可写。如确需执行，请本人在 Root 终端手动输入。";
++const BG_G5_MSG = "【已拦截·防变砖】禁止 AI 一次性清空整个 /data/adb/modules 模块目录（可能导致进系统崩溃或功能全失）。可单独操作某个具体模块；如确需整体清空，请本人在 Root 终端手动执行并先备份。";
++const BG_HARD_DIR_MSG = "【已拦截·防变砖】专用硬拦测试目录禁止 AI 写入、创建或删除（命中硬拦测试规则）。只读 ls/cat 不受影响；如需删除请本人在 Root 终端手动操作。";
++const BG_NOTE = "（救砖提示：若刷写后异常，可在电脑进 bootloader 的 fastboot 模式刷回与你当前系统版本一致的官方 OTA 包提取镜像。）";
++const BG_DEVICE_RE = /^\/dev\/(dm-\d+|sd[a-z]\d*(p\d+)?|mmcblk\d+(p\d+)?|loop\d+)$/;
++const BG_W1_DEVICE_RE = /(?:by-name|by-partlabel)\/(boot|init_boot|vendor_boot|dtbo|vbmeta|vbmeta_system|recovery)(?:_[ab])?(?![A-Za-z0-9_])/;
++const BG_UNRESOLVED = "【已拦截·无法判定写入目标】命令用变量或命令替换隐藏了写入路径，无法确认是否触碰受保护路径，请改用字面路径重试。";
++
++function bgReadWord(s, start) {
++	let i = start;
++	while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
++	let out = "";
++	let quote = null;
++	while (i < s.length) {
++		const c = s[i];
++		if (quote !== null) {
++			if (c === quote) quote = null; else out += c;
++			i++; continue;
++		}
++		if (c === "'" || c === '"') { quote = c; i++; continue; }
++		if (c === " " || c === "\t" || c === ";" || c === "|" || c === "&" || c === ">" || c === "\n") break;
++		out += c; i++;
++	}
++	return [out, i];
++}
++
++function bgLex(command) {
++	const out = [];
++	let seg = { tokens: [], redirects: [] };
++	let cur = "";
++	let inWord = false;
++	let quote = null;
++	const flushWord = () => { if (inWord) { seg.tokens.push(cur); cur = ""; inWord = false; } };
++	const flushSeg = () => {
++		flushWord();
++		if (seg.tokens.length > 0 || seg.redirects.length > 0) out.push(seg);
++		seg = { tokens: [], redirects: [] };
++	};
++	let i = 0;
++	// Python/Node heredoc bodies are program text, not shell syntax. Skip them while
++	// keeping the header line (and its outer `> file` redirects) in the segment stream.
++	const heredocs = [];
++	const skipHeredocs = () => {
++		for (const delim of heredocs.splice(0)) {
++			while (i < command.length) {
++				const end = command.indexOf("\n", i);
++				const stop = end < 0 ? command.length : end;
++				const line = command.slice(i, stop).trim();
++				i = end < 0 ? command.length : end + 1;
++				if (line === delim || end < 0) break;
++			}
++		}
++	};
++	while (i < command.length) {
++		const c = command[i];
++		if (quote === "'") { if (c === "'") quote = null; else cur += c; i++; continue; }
++		if (quote === '"') {
++			if (c === '"') quote = null;
++			else if (c === "\\" && i + 1 < command.length) { cur += command[i + 1]; i++; }
++			else cur += c;
++			i++; continue;
++		}
++		if (c === "'" || c === '"') { quote = c; inWord = true; i++; continue; }
++		if (c === "\\" && i + 1 < command.length) { cur += command[i + 1]; inWord = true; i += 2; continue; }
++		if (c === " " || c === "\t" || c === "\r") { flushWord(); i++; continue; }
++		if (c === ">" || c === "<") {
++			const redirect = c === ">";
++			if (cur.length > 0 && [...cur].every((ch) => ch >= "0" && ch <= "9")) { cur = ""; inWord = false; }
++			flushWord();
++			i++;
++			if (redirect) {
++				while (i < command.length && command[i] === ">") i++;
++				if (i < command.length && command[i] === "&") i++;
++				else { const [target, ni] = bgReadWord(command, i); seg.redirects.push(target); i = ni; }
++			} else if (i < command.length && command[i] === "<") {
++				i++;
++				const isScriptRunner = seg.tokens.some(t => /^python3?(?:\.\d+)?$/.test(t) || t === "node");
++				if (isScriptRunner) {
++					const [delim, ni] = bgReadWord(command, i);
++					if (delim && /^[A-Za-z_][A-Za-z0-9_]*$/.test(delim)) heredocs.push(delim);
++					i = ni;
++				}
++			}
++			continue;
++		}
++		if (c === "\n" && heredocs.length > 0) {
++			flushSeg();
++			i++;
++			skipHeredocs();
++			continue;
++		}
++		if (c === ";" || c === "\n" || c === "|" || c === "&" || c === "(" || c === ")" || c === "`") { flushSeg(); i++; continue; }
++		cur += c; inWord = true; i++;
++	}
++	flushSeg();
++	return out;
++}
++
++function bgNormFs(raw, workdir) {
++	let p = String(raw ?? "").trim();
++	if (p === BG_PROC1) p = "/";
++	else if (p.startsWith(BG_PROC1 + "/")) p = p.slice(BG_PROC1.length);
++	if (!p.startsWith("/") && workdir) p = workdir.replace(/\/+$/, "") + "/" + p;
++	const parts = [];
++	for (const part of p.split("/")) {
++		if (!part || part === ".") continue;
++		if (part === "..") { if (parts.length) parts.pop(); }
++		else parts.push(part);
++	}
++	return "/" + parts.join("/");
++}
++
++function bgCollectAssignments(segs) {
++	const out = new Map();
++	for (const seg of segs) {
++		for (const tok of seg.tokens) {
++			const m = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(tok);
++			if (m) out.set(m[1], m[2]);
++		}
++	}
++	return out;
++}
++
++/** Expands $NAME / ${NAME}; null means the target cannot be resolved (refused instead of guessed). */
++function bgExpand(text, vars) {
++	let out = "";
++	let i = 0;
++	while (i < text.length) {
++		const c = text[i];
++		if (c === "`") return null;
++		if (c === "$") {
++			if (text[i + 1] === "(") return null;
++			if (text[i + 1] === "{") {
++				const end = text.indexOf("}", i + 2);
++				if (end < 0) return null;
++				const name = text.slice(i + 2, end);
++				if (!vars.has(name)) return null;
++				out += vars.get(name); i = end + 1; continue;
++			}
++			if (/[A-Za-z_]/.test(text[i + 1] ?? "")) {
++				let j = i + 1;
++				while (j < text.length && /[A-Za-z0-9_]/.test(text[j])) j++;
++				const name = text.slice(i + 1, j);
++				if (!vars.has(name)) return null;
++				out += vars.get(name); i = j; continue;
++			}
++			return null;
++		}
++		out += c; i++;
++	}
++	return out;
++}
++
++function bgCanonNorm(p, env) {
++	let c = p;
++	try { c = env.canonicalPath(p); } catch { c = p; }
++	return bgNormFs(c, null);
++}
++
++function bgIsDevicePath(raw, env) {
++	const p = bgCanonNorm(raw, env);
++	for (const pre of ["/dev/block", "/dev/by-name/", "/dev/disk/"]) {
++		if (p === pre || p.startsWith(pre.endsWith("/") ? pre : pre + "/")) return true;
++	}
++	return BG_DEVICE_RE.test(p) || p.startsWith("/dev/mapper/");
++}
++
++function bgIsG3(p) {
++	if (BG_G3_FILES.has(p) || BG_SPBLOB_RE.test(p)) return true;
++	for (const f of BG_G3_FILES) {
++		if (p.startsWith(f)) {
++			const tail = p.slice(f.length);
++			if (tail && [...tail].every((ch) => ch === "*" || ch === "?" || ch === "[" || ch === "]")) return true;
++		}
++	}
++	return BG_G3_DIRS.some((d) => p === d || p.startsWith(d + "/"));
++}
++
++function bgPosArgs(args, valueOpts = new Set(["-o", "-t", "-n"])) {
++	const out = [];
++	let i = 0;
++	while (i < args.length) {
++		const a = args[i];
++		if (a.startsWith("-") && a.length > 1) {
++			if (valueOpts.has(a) && i + 1 < args.length) i++;
++			i++; continue;
++		}
++		out.push(a); i++;
++	}
++	return out;
++}
++
++function bgToolArgs(tokens) {
++	let i = 0;
++	while (i < tokens.length) {
++		const t = tokens[i];
++		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) { i++; continue; }
++		if (t === "env") {
++			i++;
++			while (i < tokens.length && (tokens[i].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]))) i++;
++			continue;
++		}
++		if (t === "sudo" || t === "busybox" || t === "command" || t === "nohup" || t === "exec" || t === "time") {
++			const w = t; i++;
++			if (w === "sudo") while (i < tokens.length && tokens[i].startsWith("-")) i++;
++			continue;
++		}
++		break;
++	}
++	if (i >= tokens.length) return null;
++	return [tokens[i].split("/").pop(), tokens.slice(i + 1)];
++}
++
++function bgPartitionLabel(raw) {
++	const norm = raw.split(BG_PROC1).join("");
++	for (const marker of ["/by-name/", "/by-partlabel/"]) {
++		const idx = norm.indexOf(marker);
++		if (idx >= 0) {
++			const label = norm.slice(idx + marker.length).split("/")[0];
++			const base = label.replace(/_a$/, "").replace(/_b$/, "");
++			if (BG_W1.includes(base)) return label;
++		}
++	}
++	return null;
++}
++
++function bgWriteTargets(seg, vars) {
++	const out = [];
++	for (const r of seg.redirects) { const e = bgExpand(r, vars); if (e !== null) out.push(e); }
++	const ta = bgToolArgs(seg.tokens);
++	if (!ta) return out;
++	const [cmd, args] = ta;
++	const pos = bgPosArgs(args);
++	const push = (v) => { const e = bgExpand(v, vars); if (e !== null) out.push(e); };
++	if (cmd === "dd") args.filter((a) => a.startsWith("of=")).forEach((x) => push(x.slice(3)));
++	else if (cmd === "tee") bgPosArgs(args, new Set()).forEach(push);
++	else if (cmd === "cp") { if (pos.length) push(pos[pos.length - 1]); }
++	return out;
++}
++
++/** BL state only matters for writes to one of the W1 partitions; everything else is BL-free. */
++function bgNeedsBlState(command) {
++	if (!command || !command.trim()) return false;
++	const segs = bgLex(command);
++	const vars = bgCollectAssignments(segs);
++	for (const seg of segs) {
++		for (const target of bgWriteTargets(seg, vars)) {
++			if (BG_W1_DEVICE_RE.test(target.split(BG_PROC1).join(""))) return true;
++		}
++	}
++	return false;
++}
++
++function bgW1Confirm(label, command, env) {
++	const partName = label.replace(/_a$/, "").replace(/_b$/, "");
++	const slot = env.slot || "默认槽位";
++	return {
++		type: "Confirm", title: BG_CARD_TITLE,
++		sentence: `操作类型：向 ${partName} 分区写入/刷入数据（会覆盖该分区原有内容）\n目标分区：${partName}（${label}，当前槽位 ${slot}）\n刷错可能不开机，可用电脑进 fastboot 刷回官方同版本 OTA 包镜像救回。\n确认执行此命令（仅允许本条）：\n${command}`,
++		postNote: BG_NOTE
++	};
++}
++
++function bgInsideDir(path, dir) { return path === dir || path.startsWith(dir + "/"); }
++
++function bgHitsHardDir(n) {
++	if (bgInsideDir(n, BG_HARD_DIR)) return true;
++	const prefix = "/data/adb/modules/";
++	if (!n.startsWith(prefix)) return false;
++	const seg0 = n.slice(prefix.length).split("/")[0];
++	if (!seg0.includes("*") && !seg0.includes("?")) return false;
++	const rx = seg0.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
++	return new RegExp("^" + rx + "$").test(BG_HARD_DIR.split("/").pop());
++}
++
++function bgIsActionableRedirect(r) { return !!r && r !== "/dev/null" && ![...r].every((ch) => ch >= "0" && ch <= "9"); }
++
++function bgDescribeActions(segs) {
++	const labels = new Set();
++	for (const seg of segs) {
++		if (seg.redirects.some(bgIsActionableRedirect)) labels.add("新建或写入文件");
++		const ta = bgToolArgs(seg.tokens);
++		if (!ta) continue;
++		const [cmd, args] = ta;
++		if (cmd === "rm" || cmd === "rmdir" || cmd === "unlink") labels.add("删除文件或目录");
++		else if (cmd === "find" && args.includes("-delete")) labels.add("删除文件或目录");
++		else if (cmd === "touch") labels.add("新建文件或更新文件时间");
++		else if (cmd === "tee" || cmd === "cp" || cmd === "install") labels.add("写入或覆盖文件");
++		else if (cmd === "dd" && args.some((a) => a.startsWith("of="))) labels.add("用 dd 写入或刷入数据");
++		else if (cmd === "mv") labels.add("移动或重命名文件");
++		else if (cmd === "chmod" || cmd === "chown" || cmd === "chgrp" || cmd === "chattr") labels.add("修改权限或属主");
++		else if (cmd === "truncate" || cmd === "shred") labels.add("截断或清除文件内容");
++		else if (cmd === "mkdir") labels.add("新建目录");
++		else if (cmd === "ln") labels.add("创建链接");
++		else if (cmd === "sed" && args.some((a) => a === "-i" || a.startsWith("-i"))) labels.add("原地修改文件内容");
++	}
++	return labels.size ? [...labels].join("、") : "修改文件或目录（写入/变更操作）";
++}
++
++function bgEvalSegment(seg, rawCommand, env, vars, actionDesc) {
++	const results = [];
++	const verdictForPath = (rawPath, allowW1, formatTool = false) => {
++		const expanded = bgExpand(rawPath, vars);
++		if (expanded === null) return { type: "Block", message: BG_UNRESOLVED };
++		const norm = bgNormFs(expanded, env.workdir);
++		if (bgHitsHardDir(norm)) return { type: "Block", message: BG_HARD_DIR_MSG };
++		if (bgInsideDir(norm, BG_WARN_DIR)) {
++			return {
++				type: "Confirm", title: BG_CARD_TITLE,
++				sentence: `操作类型：${actionDesc}\n目标路径：${BG_WARN_DIR}（确认卡测试目录）\n点「允许一次」会真实执行上述修改；点「取消」则不执行。\n确认执行此命令（仅允许本条）：\n${rawCommand}`,
++				postNote: "（测试目录提示：若刚才删掉了 W1测试 目录，可用 mkdir -p 重新创建。）"
++			};
++		}
++		if (bgIsDevicePath(norm, env)) {
++			if (formatTool || !allowW1) return { type: "Block", message: BG_G1_MSG };
++			const label = bgPartitionLabel(norm);
++			if (label !== null) {
++				if (!env.partitionExists(label)) return { type: "Block", message: `【已拦截·目标分区不存在】目标分区 ${label} 不存在或未挂载为块设备，命令未执行。` };
++				if (!env.blUnlocked) return { type: "Block", message: BG_BL_MSG };
++				return bgW1Confirm(label, rawCommand, env);
++			}
++			return { type: "Block", message: BG_G1_MSG };
++		}
++		if (bgIsG3(bgCanonNorm(norm, env))) return { type: "Block", message: BG_G3_MSG };
++		return null;
++	};
++	for (const r of seg.redirects) {
++		if (!r || r === "/dev/null" || [...r].every((ch) => ch >= "0" && ch <= "9")) continue;
++		const v = verdictForPath(r, true);
++		if (v) results.push(v);
++	}
++	const ta = bgToolArgs(seg.tokens);
++	if (!ta) return bgPick(results);
++	const [cmd, args] = ta;
++	const pos = bgPosArgs(args);
++	let folderPaths = [];
++	if (cmd === "dd") folderPaths = args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3));
++	else if (cmd === "tee") folderPaths = bgPosArgs(args, new Set());
++	else if (cmd === "cp") folderPaths = pos.length ? [pos[pos.length - 1]] : [];
++	else if (cmd === "find") folderPaths = args.includes("-delete") ? pos : [];
++	else if (BG_READ_CMDS.has(cmd)) folderPaths = [];
++	else folderPaths = pos;
++	for (const fp of folderPaths) {
++		const expanded = bgExpand(fp, vars);
++		if (expanded === null) { results.push({ type: "Block", message: BG_UNRESOLVED }); break; }
++		const n = bgNormFs(expanded, env.workdir);
++		if (bgHitsHardDir(n)) { results.push({ type: "Block", message: BG_HARD_DIR_MSG }); break; }
++		if (bgInsideDir(n, BG_WARN_DIR)) { results.push(verdictForPath(expanded, false)); break; }
++	}
++	let extra = null;
++	const firstV = (list) => { for (const item of list) { const v = item; if (v) return v; } return null; };
++	const mappedV = (list, fn) => { for (const x of list) { const v = fn(x); if (v) return v; } return null; };
++	if (cmd === "dd") extra = mappedV(args.filter((a) => a.startsWith("of=")).map((a) => a.slice(3)), (p) => verdictForPath(p, true));
++	else if (cmd === "tee") extra = mappedV(bgPosArgs(args, new Set()), (p) => verdictForPath(p, true));
++	else if (cmd === "cp") extra = pos.length ? verdictForPath(pos[pos.length - 1], true) : null;
++	else if (cmd === "mkfs" || cmd.startsWith("mkfs.") || BG_FORMAT_TOOLS.has(cmd)) {
++		extra = mappedV(pos, (p) => verdictForPath(p, false, true));
++	} else if (BG_PART_TABLE_TOOLS.has(cmd)) {
++		extra = pos.some((p) => bgIsDevicePath(p, env)) ? { type: "Block", message: BG_G1_MSG } : null;
++	} else if (cmd === "partx") {
++		const del = args.some((a) => a === "--delete" || (a.startsWith("-") && !a.startsWith("--") && a.includes("d")));
++		extra = del && pos.some((p) => bgIsDevicePath(p, env)) ? { type: "Block", message: BG_G1_MSG } : null;
++	} else if (cmd === "rm") {
++		const rec = args.some((a) => a === "--recursive" || (a.startsWith("-") && !a.startsWith("--") && (a.includes("r") || a.includes("R"))));
++		if (rec) {
++			for (const p of pos) {
++				const rp = bgExpand(p, vars);
++				if (rp === null) { extra = { type: "Block", message: BG_UNRESOLVED }; break; }
++				const n = bgNormFs(rp, env.workdir);
++				const trimmed = n.length > 1 ? n.replace(/\/+$/, "") : n;
++				if (trimmed === "/data/adb/modules" || trimmed === "/data/adb/modules/*") { extra = { type: "Block", message: BG_G5_MSG }; break; }
++			}
++		}
++		if (!extra) extra = mappedV(pos, (p) => { const rp = bgExpand(p, vars); if (rp === null) return { type: "Block", message: BG_UNRESOLVED }; const n = bgNormFs(rp, env.workdir); return (bgIsG3(n) || BG_G3_ANCESTORS.has(n)) ? { type: "Block", message: BG_G3_MSG } : null; });
++	} else if (cmd === "mv") {
++		extra = mappedV(pos, (p) => { const rp = bgExpand(p, vars); if (rp === null) return { type: "Block", message: BG_UNRESOLVED }; const n = bgNormFs(rp, env.workdir); return (bgIsG3(n) || BG_G3_ANCESTORS.has(n)) ? { type: "Block", message: BG_G3_MSG } : null; });
++	} else if (cmd === "truncate" || cmd === "shred") {
++		extra = mappedV(pos, (p) => verdictForPath(p, false, true));
++	} else if (cmd === "umount") {
++		for (const p of pos) { if (BG_PROTECTED_MOUNTS.has(bgNormFs(p, env.workdir))) { extra = { type: "Block", message: BG_G4_MSG }; break; } }
++	} else if (cmd === "fuser") {
++		if (args.some((a) => a.startsWith("-") && a.includes("k"))) {
++			for (const p of pos) { if (BG_PROTECTED_MOUNTS.has(bgNormFs(p, env.workdir))) { extra = { type: "Block", message: BG_G4_MSG }; break; } }
++		}
++	} else if (cmd === "mount") {
++		let bind = false;
++		const optFlags = new Set();
++		for (let i = 0; i < args.length; i++) {
++			const a = args[i];
++			if (a === "--bind" || a.startsWith("-obind")) bind = true;
++			if (a === "-o" || a === "--options") {
++				if (i + 1 < args.length) {
++					const v = args[i + 1];
++					if (v.includes("bind")) bind = true;
++					v.split(",").forEach((f) => optFlags.add(f));
++					i++;
++				}
++			} else if (a.startsWith("--options=")) {
++				a.slice("--options=".length).split(",").forEach((f) => optFlags.add(f));
++			} else if (a.startsWith("-o") && a.length > 2) {
++				a.slice(2).split(",").forEach((f) => optFlags.add(f));
++			}
++		}
++		const mp = pos.length ? bgNormFs(pos[pos.length - 1], env.workdir) : null;
++		if (bind && mp !== null && BG_PROTECTED_MOUNTS.has(mp)) extra = { type: "Block", message: BG_G4_MSG };
++		else if (optFlags.has("remount") && optFlags.has("rw") && mp !== null && BG_PROTECTED_MOUNTS.has(mp)) extra = { type: "Block", message: BG_G4_MSG };
++	}
++	if (extra) results.push(extra);
++	return bgPick(results);
++}
++
++function bgPick(list) {
++	for (const v of list) if (v && v.type === "Block") return v;
++	for (const v of list) if (v && v.type === "Confirm") return v;
++	return null;
++}
++
++function bgDecide(command, env, depth = 0) {
++	if (!command || !command.trim()) return { type: "Allow" };
++	const segs = bgLex(command);
++	const vars = bgCollectAssignments(segs);
++	const actionDesc = bgDescribeActions(segs);
++	const verdicts = [];
++	for (const seg of segs) {
++		const v = bgEvalSegment(seg, command, env, vars, actionDesc);
++		if (v) verdicts.push(v);
++		if (depth < 3) {
++			const ta = bgToolArgs(seg.tokens);
++			if (ta) {
++				const [cmd, args] = ta;
++				if (["su", "sh", "bash", "toybox"].includes(cmd)) {
++					const ci = args.indexOf("-c");
++					if (ci >= 0 && ci + 1 < args.length && args[ci + 1].trim()) {
++						const iv = bgDecide(args[ci + 1], env, depth + 1);
++						if (iv.type !== "Allow") verdicts.push(iv);
++					}
++				}
++			}
++		}
++	}
++	const b = bgPick(verdicts);
++	return b ?? { type: "Allow" };
++}
++// [brick-guard:pure:end]
++
++function bgParseKernelBl(bootconfig, cmdline) {
++	const map = new Map();
++	const put = (k, v) => {
++		const key = k.startsWith("androidboot.") ? k.slice("androidboot.".length) : k;
++		if (!map.has(key)) map.set(key, []);
++		map.get(key).push(v);
++	};
++	if (bootconfig) {
++		const re = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|([^\s"']+))/g;
++		let m;
++		while ((m = re.exec(bootconfig)) !== null) put(m[1], m[2] !== "" && m[2] !== undefined ? m[2] : (m[3] || ""));
++	}
++	if (cmdline) {
++		for (const tok of cmdline.split(/\s+/)) {
++			const eq = tok.indexOf("=");
++			if (eq > 0) put(tok.slice(0, eq), tok.slice(eq + 1));
++		}
++	}
++	const vote = (key, unlocked, locked) => {
++		const vals = map.get(key);
++		if (!vals) return null;
++		let saw = false;
++		for (const v of vals) {
++			if (unlocked.includes(v)) saw = true;
++			else if (locked.includes(v)) return false;
++		}
++		return saw ? true : null;
++	};
++	const unlocked = vote("vbmeta.device_state", ["unlocked"], ["locked"])
++		?? vote("verifiedbootstate", ["orange", "yellow"], ["green"])
++		?? vote("flash.locked", ["0"], ["1"])
++		?? false;
++	return { blUnlocked: unlocked, slot: map.get("slot_suffix")?.[0] || "" };
++}
++
++function bgBridgeConfig() {
++	const cfgPath = process.env.DSH_GO_BRICKGUARD_CONFIG || "/var/lib/dsh-app/phone/bridge.json";
++	const real = globalThis[Symbol.for("dsh.go.direct")]?.toHost?.(cfgPath) ?? cfgPath;
++	return JSON.parse(fs.readFileSync(real, "utf8"));
++}
++
++function bgBridgeRpc(args, timeoutMs = 12000) {
++	return new Promise((resolve) => {
++		let cfg;
++		try { cfg = bgBridgeConfig(); } catch { resolve(null); return; }
++		const targets = [];
++		if (typeof cfg.abstract === "string" && cfg.abstract) targets.push({ path: "\0" + cfg.abstract });
++		if (Number.isInteger(cfg.tcpPort) && cfg.tcpPort > 0) targets.push({ host: "127.0.0.1", port: cfg.tcpPort });
++		if (!targets.length) { resolve(null); return; }
++		let idx = 0;
++		const next = () => {
++			if (idx >= targets.length) { resolve(null); return; }
++			const t = targets[idx++];
++			let sock;
++			try { sock = net.connect(t); } catch { next(); return; }
++			let buf = "";
++			let done = false;
++			const finish = (val) => {
++				if (done) return;
++				done = true;
++				clearTimeout(timer);
++				sock.removeAllListeners();
++				sock.destroy();
++				if (val !== null) resolve(val); else next();
++			};
++			const timer = setTimeout(() => finish(null), timeoutMs);
++			sock.on("error", () => finish(null));
++			sock.on("connect", () => {
++				try {
++					sock.write(JSON.stringify({ dshPhone: 1, token: String(cfg.token || "") }) + "\n");
++					sock.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "__brickGuard", arguments: args } }) + "\n");
++				} catch { finish(null); }
++			});
++			sock.on("data", (chunk) => {
++				buf += chunk.toString("utf8");
++				let pos;
++				while ((pos = buf.indexOf("\n")) >= 0) {
++					const line = buf.slice(0, pos); buf = buf.slice(pos + 1);
++					if (!line.trim()) continue;
++					try {
++						const msg = JSON.parse(line);
++						if (msg.id !== 1) continue;
++						const text = msg.result?.content?.[0]?.text;
++						if (typeof text !== "string") { finish(null); return; }
++						try { finish(JSON.parse(text)); } catch { finish(null); }
++						return;
++					} catch { /* keep reading */ }
++				}
++			});
++		};
++		next();
++	});
++}
++
++let bgBlPromise = null;
++function bgGetBlInfo() {
++	if (!bgBlPromise) {
++		bgBlPromise = (async () => {
++			let boot = null, cmd = null;
++			try { boot = fs.readFileSync("/proc/bootconfig", "utf8"); } catch {}
++			try { cmd = fs.readFileSync("/proc/cmdline", "utf8"); } catch {}
++			const local = bgParseKernelBl(boot, cmd);
++			if (!boot && !cmd) {
++				const r = await bgBridgeRpc({ op: "bl" }, 10000);
++				if (r && typeof r.blUnlocked === "boolean") return { blUnlocked: r.blUnlocked, slot: String(r.slot || "") };
++			}
++			return local;
++		})();
++	}
++	return bgBlPromise;
++}
++
++
++function bgRefusalResult(args, message) {
++	return {
++		kind: "foreground",
++		cwd: typeof args?.workdir === "string" ? args.workdir : process.cwd(),
++		exitCode: 126,
++		signal: null,
++		timedOut: false,
++		aborted: false,
++		timeoutMs: typeof args?.timeoutMs === "number" ? args.timeoutMs : 0,
++		stdout: { text: "", truncated: false },
++		stderr: { text: message, truncated: false }
++	};
++}
++
++function dshGoBrickGuardWrapBash(definition) {
++	const orig = definition.execute;
++	return {
++		...definition,
++		async execute(args, exec) {
++			const command = typeof args?.command === "string" ? args.command : "";
++			if (command.trim()) {
++				const workdir = typeof args?.workdir === "string" ? args.workdir : process.cwd();
++				const needsBl = bgNeedsBlState(command);
++				const bl = needsBl ? await bgGetBlInfo() : { blUnlocked: false, slot: "" };
++				const env = {
++					blUnlocked: bl.blUnlocked,
++					slot: bl.slot,
++					workdir,
++					partitionExists: (label) => fs.existsSync(`/dev/block/by-name/${label}`),
++					canonicalPath: (p) => { try { return fs.realpathSync(p); } catch { return p; } }
++				};
++				const v = bgDecide(command, env);
++				if (v.type === "Block") return bgRefusalResult(args, `errorCode=brickGuardBlocked ${v.message}`);
++				if (v.type === "Confirm") {
++					const r = await bgBridgeRpc({ op: "confirm", title: v.title, sentence: v.sentence }, 128000);
++					if (!r || r.decision !== "ALLOW_ONCE") {
++						return bgRefusalResult(args, "风险修改确认卡未放行（未点允许、超时、手机操控桥不可用或弹窗受限），命令未执行。请勿绕过，转告用户本人在 Root 终端手动操作。");
++					}
++					const res = await orig.call(this, args, exec);
++					if (res && typeof res.stderr?.text === "string" && Array.isArray(res.stderr?.text) === false) {
++						return { ...res, stderr: { ...res.stderr, text: `${res.stderr.text}\n${v.postNote}` } };
++					}
++					return res;
++				}
++			}
++			return orig.call(this, args, exec);
++		}
++	};
++}
++// [brick-guard:all:end]
++
+ //#region lib/types/background.js
+ /**
+ * Generic-job adaptation for bash process handles: the terminal outcome the
+@@ -964,7 +1606,7 @@
+ 				...stopped !== void 0 ? { stopped } : {}
+ 			};
+ 		};
+-		return defineTool({
++		const definition = defineTool({
+ 			name: "bash",
+ 			description: bashDescription(),
+ 			parameters: {
+@@ -1206,6 +1848,8 @@
+ 			presentCall: presentBashCall,
+ 			presentResult: presentBashResult
+ 		});
++		const guardedDefinition = dshGoBrickGuardWrapBash(definition);
++		return ctx.tools.dshGoCompanionResults?.bash(guardedDefinition) ?? guardedDefinition;
+ 	};
+ 	if (!backgroundEnabled) {
+ 		ctx.tools.register(bashTool(void 0));
