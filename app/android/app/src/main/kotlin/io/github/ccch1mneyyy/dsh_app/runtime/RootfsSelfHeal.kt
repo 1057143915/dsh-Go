@@ -29,11 +29,20 @@ object RootfsSelfHeal {
     }
 
     val hostChmod = Chmod { target, mode, recursive ->
-        val command = buildList {
-            add("/system/bin/chmod")
-            if (recursive) add("-R")
-            add(mode)
-            add(target.absolutePath)
+        val command = if (recursive) {
+            // chmod -R follows a symlink's target on Android's toybox, and the rootfs holds
+            // pnpm links to /opt and /root. A dangling link can fail the whole -R even when
+            // every real file is fine, which used to keep the self-heal stamp unwritten and
+            // rerun all bin directories on every start. Walk only real files/dirs instead.
+            val quoted = shellQuote(target.absolutePath)
+            listOf(
+                "/system/bin/sh",
+                "-c",
+                "find $quoted -type d -print0 | xargs -0 -r -n 200 /system/bin/chmod $mode; " +
+                    "find $quoted -type f -print0 | xargs -0 -r -n 200 /system/bin/chmod $mode",
+            )
+        } else {
+            listOf("/system/bin/chmod", mode, target.absolutePath)
         }
         try {
             val process = ProcessBuilder(command).redirectErrorStream(true).start()
@@ -132,9 +141,9 @@ object RootfsSelfHeal {
      * exit cleanup, which is the same list minus the mount-sensitive prefixes.
      */
     private val ownerDirs = listOf(
-        // "usr" already covers "usr/local" recursively; a separate "local" entry pointed at
-        // a directory that does not exist in the rootfs.
-        "root", "home", "opt", "var", "tmp", "etc", "usr", "sbin", "bin",
+        // Only trees a uid-0 guest actually writes. Chowning all of usr/bin/sbin made every
+        // chroot start scan the whole rootfs; usr/local is the only writable part of usr here.
+        "root", "home", "opt", "var", "tmp", "etc", "usr/local",
     )
 
     /** The `su -c` payload: hand every uid-0 entry back to the app, then restore `/tmp`. */

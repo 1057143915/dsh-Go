@@ -404,7 +404,7 @@ object ChrootLaunch {
                 // A uid-0 guest leaves root-owned files behind; the next tawcroot/proot
                 // start runs as the app uid and could not write them. Hand them back on exit.
                 append("_c_root=").append(shellQuote(root)).append('\n')
-                append("for _c_d in root home opt var tmp etc usr sbin bin; do\n")
+                append("for _c_d in root home opt var tmp etc usr/local; do\n")
                 // -h matters: without it chown follows pnpm's root-owned project-registry
                 // symlinks and changes their target instead of the link, so the link stays
                 // unreadable to the app uid and poisons the next tawcroot install / chroot
