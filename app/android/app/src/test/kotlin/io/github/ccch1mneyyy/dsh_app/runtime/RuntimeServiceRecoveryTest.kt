@@ -19,6 +19,21 @@ class RuntimeServiceRecoveryTest {
         }
     }
 
+    @Test fun backoffFollowsServiceLifetimeAndDoesNotUndoStopOrReplaceNewLaunch() {
+        for (temporary in listOf(false, true)) {
+            val recovery = Store().controller()
+            val options = RuntimeServiceRecovery.Snapshot(true, false)
+            recovery.request(options, temporary)
+            recovery.beginRun()
+            assertEquals(RuntimeServiceRecovery.Retry.PROCESS, recovery.retryTarget(serviceRunning = true))
+            assertEquals(RuntimeServiceRecovery.Retry.SERVICE, recovery.retryTarget(serviceRunning = false))
+            recovery.clear()
+            assertEquals(RuntimeServiceRecovery.Retry.NONE, recovery.retryTarget(serviceRunning = true))
+            recovery.request(options, temporary)
+            assertEquals(RuntimeServiceRecovery.Retry.NONE, recovery.retryTarget(serviceRunning = false))
+        }
+    }
+
     @Test fun systemRecreationRestoresBothNonDefaultOptions() {
         val store = Store()
         val original = store.controller()

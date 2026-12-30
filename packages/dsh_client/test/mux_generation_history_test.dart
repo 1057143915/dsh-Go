@@ -26,11 +26,15 @@ class _Carrier extends DshCarrier {
 
 class _Link implements DshMuxLink {
   late DshMuxFrameHandler frame;
+  late DshMuxLossHandler lost;
   String? eventsId;
   final eventsOpened = Completer<void>();
 
   @override
-  void start({required DshMuxFrameHandler onFrame, required DshMuxLossHandler onLost}) => frame = onFrame;
+  void start({required DshMuxFrameHandler onFrame, required DshMuxLossHandler onLost}) {
+    frame = onFrame;
+    lost = onLost;
+  }
   @override
   void open(String streamId, String endpoint, Map<String, Object?> payload) {
     if (endpoint == r'$events') {
@@ -121,6 +125,30 @@ void main() {
     final other = DshClient.withCarrier(_Carrier(), muxOptions: _options);
     addTearDown(other.close);
     expect(other.mux.lastReadyGenerationNumber, 0, reason: 'history belongs to this mux instance only');
+  });
+
+  test('only backoff can be skipped when resume and network changes overlap', () async {
+    final carrier = _Carrier();
+    final client = DshClient.withCarrier(carrier, muxOptions: const MuxOptions(retryCaps: [Duration(minutes: 1)]));
+    addTearDown(client.close);
+    final mux = client.mux;
+    final opened = carrier.nextLink.future;
+    final started = mux.ready();
+    final first = await opened;
+    await first.eventsOpened.future;
+    first.ready();
+    await started;
+    first.lost(const DshCarrierLostException('suspended'), null);
+    expect(mux.waitingToRetry, isTrue);
+    final next = carrier.nextLink.future;
+    mux.reconnect();
+    expect(mux.waitingToRetry, isFalse);
+    final second = await next;
+    await second.eventsOpened.future;
+    expect(mux.state, DshConnectionState.reconnecting);
+    expect(mux.waitingToRetry, isFalse);
+    second.ready();
+    expect(mux.generation!.number, 2);
   });
 
   test('ready history advances on accepted reconnects but ignores retired-link frames', () async {

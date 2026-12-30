@@ -19,6 +19,11 @@ class AppErrorRecord {
   final String message;
   final String stack;
 
+  static final _location = RegExp(
+    r'\((package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\.dart:[0-9]{1,7}:[0-9]{1,7})\)',
+  );
+  Iterable<String> get sourceLocations => _location.allMatches(stack).map((m) => m[1]!);
+
   Map<String, Object?> toJson() => {
     'at': at.toUtc().toIso8601String(),
     'source': source.name,
@@ -90,8 +95,7 @@ class AppErrorLog {
   Future<void> _persist(AppErrorRecord record, Object error) async {
     try {
       final type = error.runtimeType.toString();
-      final locations = RegExp(r'\((package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\.dart:[0-9]{1,7}:[0-9]{1,7})\)');
-      final stack = locations.allMatches(record.stack).take(6).map((m) => m[1]!).join('\n');
+      final stack = record.sourceLocations.take(6).join('\n');
       await _diagnostics.recordAppError(
         source: record.source.name,
         errorType: diagnosticErrorTypes.contains(type) ? type : 'OtherError',

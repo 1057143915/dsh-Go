@@ -112,12 +112,23 @@ void main() {
     selected.select(HostRef.local);
     await container.pump();
     expect(client.snapshots, hasLength(2));
-    await host.proof(client, running: true);
-    await client.mux.close();
-    client.snapshots[1].complete(_running('task'));
+    // A completed local turn may have lost its stop event while the remote host was selected.
+    client.snapshots[1].complete([SessionSummary.fromJson({'sessionId': 'task', 'running': false})]);
     await container.pump();
-    expect(bridge.signals, [true, false, true, false, true, false]);
     expect(bridge.localWorkSignals, [true, false, true, false]);
+    expect(bridge.signals, [true, false, true, false, true, false]);
+    bridge.signals.clear();
+    bridge.localWorkSignals.clear();
+
+    await host.proof(client, running: true);
+    selected.select(const HostRef.ssh('remote'));
+    selected.select(HostRef.local);
+    await container.pump();
+    await client.mux.close();
+    client.snapshots[2].complete(_running('task'));
+    await container.pump();
+    expect(bridge.signals, [true, false, true, false]);
+    expect(bridge.localWorkSignals, [true, false]);
   });
 
   test('reports live local turn edges even when audio and location opt-ins are off', () async {

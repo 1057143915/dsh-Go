@@ -98,6 +98,29 @@ void main() {
     }
   });
 
+  test('Flutter errors include just the first app location without raw stack text', () {
+    final text = diagnosticsMarkdown(
+      snapshot(
+        errors: [
+          AppErrorRecord(
+            at: DateTime(2026, 12, 24),
+            source: AppErrorSource.flutter,
+            message: 'RangeError (length)',
+            stack:
+                '#0 build (package:flutter/widgets.dart:12:3)\n'
+                '#1 privateMethod (file:///private/session.dart:9:2)\n'
+                '#2 row (package:dsh_app/ui/chat.dart:22:5)\n'
+                '#3 main (package:dsh_app/main.dart:30:2)',
+          ),
+        ],
+      ),
+    );
+    expect(text, contains('RangeError (length) · `package:dsh_app/ui/chat.dart:22:5`'));
+    expect(text, isNot(contains('private')));
+    expect(text, isNot(contains('widgets.dart')));
+    expect(text, isNot(contains('main.dart')));
+  });
+
   test('secrets never survive, even inside log lines and errors', () {
     final text = diagnosticsMarkdown(
       snapshot(

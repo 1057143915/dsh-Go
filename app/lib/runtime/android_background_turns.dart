@@ -64,7 +64,14 @@ final androidBackgroundTurnsProvider = Provider.autoDispose<void>((ref) {
     try {
       final sessions = await client.listSessions();
       if (!ref.mounted || !identical(mux.generation, expected) || !identical(touched, changes)) return;
-      running.addAll(sessions.where((s) => s.running && !changes.contains(s.sessionId)).map((s) => s.sessionId));
+      for (final session in sessions) {
+        if (changes.contains(session.sessionId)) continue;
+        if (session.running) {
+          running.add(session.sessionId);
+        } else {
+          running.remove(session.sessionId);
+        }
+      }
       publish();
     } on DshException {
       // Keep only live edges if the initial snapshot could not be read.

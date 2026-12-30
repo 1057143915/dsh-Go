@@ -240,7 +240,9 @@ void _errors(StringBuffer b, DiagnosticsSnapshot s) {
   if (s.appErrors.isEmpty) return;
   b.writeln('## 最近错误（App 内捕获）');
   for (final e in s.appErrors.reversed.take(diagnosticsErrorLines).toList().reversed) {
-    b.writeln('- ${_time(e.at)} · ${e.source.name}：${_firstLine(e.message)}');
+    final frame = e.sourceLocations.where((s) => s.startsWith('package:dsh_app/')).firstOrNull;
+    b.write('- ${_time(e.at)} · ${e.source.name}：${_firstLine(e.message)}');
+    b.writeln(frame == null ? '' : ' · `$frame`');
   }
   b.writeln();
 }

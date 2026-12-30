@@ -33,6 +33,8 @@ class _Settings extends SettingsController {
 class _BackoffMux extends ReadyMux {
   var current = DshConnectionState.connected;
   var reconnects = 0;
+  @override
+  bool waitingToRetry = false;
 
   @override
   DshConnectionState get state => current;
@@ -137,6 +139,11 @@ void main() {
     kicks.add(null);
     expect(mux.reconnects, 0);
     mux.current = DshConnectionState.reconnecting;
+    mux.waitingToRetry = true;
+    kicks.add(null);
+    mux.waitingToRetry = false;
+    // Network and resume notifications can overlap while the new link awaits ready.
+    kicks.add(null);
     kicks.add(null);
     expect(mux.reconnects, 1);
     expect(c.read(localConnectionProvider).value!.client, same(client));

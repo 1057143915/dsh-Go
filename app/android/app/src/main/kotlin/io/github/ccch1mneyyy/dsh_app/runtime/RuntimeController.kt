@@ -36,7 +36,15 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     enum class Phase(val wire: String) {
         NOT_INSTALLED("notInstalled"), INSTALLING("installing"), INSTALLED("installed"),
-        STARTING("starting"), RUNNING("running"), STOPPING("stopping"), ERROR("error"),
+        STARTING("starting"), RUNNING("running"), STOPPING("stopping"), ERROR("error");
+
+        internal fun needsUnpack(current: Boolean, hasProcess: Boolean, resetting: Boolean): Boolean {
+            if (this == INSTALLING || (current && this != ERROR && !resetting)) return false
+            if (hasProcess || resetting || this == STARTING || this == RUNNING || this == STOPPING) {
+                throw RuntimeUpgradeBlocked("running")
+            }
+            return true
+        }
     }
 
     fun interface EventSink {
@@ -477,14 +485,25 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
     @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
         if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())
-        if (phase == Phase.INSTALLING) return onDone(null)
-        val current = runCatching { installer.isCurrent() }.getOrElse { return onDone(it) }
-        if (current && phase != Phase.ERROR && !resetting) {
+        val version = runCatching { installer.installedVersion() }.getOrElse { return onDone(it) }
+        val unpack = runCatching {
+            phase.needsUnpack(version == manifest.runtimeVersion, process != null, resetting)
+        }.getOrElse { return onDone(it) }
+        if (!unpack) {
             if (phase == Phase.NOT_INSTALLED) setPhase(Phase.INSTALLED)
             return onDone(null)
         }
-        if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
-            return onDone(RuntimeUpgradeBlocked("running"))
+        // ACTION_INSTALL takes over the engine notification and background protection.
+        // Only an accepted unpack owns that service transition and its matching DONE.
+        val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_INSTALL)
+            .putExtra("upgrade", version != null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent) else app.startService(intent)
+        fun finish(failure: Throwable?) {
+            main.post {
+                app.startService(Intent(app, DshService::class.java).setAction(DshService.ACTION_INSTALL_DONE)
+                    .putExtra(DshService.EXTRA_INSTALL_OK, failure == null))
+                onDone(failure)
+            }
         }
         setPhase(Phase.INSTALLING)
         worker.execute {
@@ -508,18 +527,18 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 failure = null
                 prefs.edit().putInt(K_STRIKES, 0).remove(K_FAILURE).apply()
                 setPhase(Phase.INSTALLED)
-                main.post { onDone(null) }
+                finish(null)
             } catch (e: Throwable) {
                 error = "install failed: ${e.message}"
                 log("[dsh-app] ${error}", "system")
                 setPhase(Phase.ERROR)
-                main.post { onDone(e) }
+                finish(e)
             }
         }
     }
 
     /**
-     * Starts the foreground service, which calls [startProcess]. [mode] is "safe", "normal"
+     * Starts the foreground service, which calls [startFromService]. [mode] is "safe", "normal"
      * (leaving safe mode starts a two-minute trial) or null to keep the current mode.
      */
     @Synchronized fun start(
@@ -569,8 +588,6 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     internal fun canRecreateService(): Boolean = !safShare.state.runtimeBlocked && serviceRecovery.canRecreate && !resetting &&
         phase in setOf(Phase.STARTING, Phase.RUNNING)
-
-    @Synchronized internal fun clearServiceRecovery() = serviceRecovery.clear()
 
     // The attached Flutter engine owns collection; detaching it revokes only its callback.
     @Volatile private var diagnosticsRefresh: (() -> Boolean)? = null
@@ -785,7 +802,11 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         managedSkills.cancel(owner)
     }
 
-    @Synchronized internal fun startProcess(): Boolean {
+    // A second service intent can arrive while the first launch is still on the worker.
+    // Only the controller's own retries may replace a STARTING generation.
+    @Synchronized internal fun startFromService(): Boolean = phase == Phase.STARTING || startProcess()
+
+    @Synchronized private fun startProcess(): Boolean {
         if (safShare.state.runtimeBlocked) return false
         if (stopInFlight) {
             // A previous stop is still killing the guest and unmounting its binds. Its
@@ -967,7 +988,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                             log("[dsh-app] tawcroot launch failed (${e.message ?: e.javaClass.simpleName}); starting again with compatible launch", "system")
                             error = null
                             setPhase(Phase.STARTING)
-                            restartNow("with compatible launch")
+                            scheduleRestart("with compatible launch")
                         }
                         return@execute
                     }
@@ -1545,7 +1566,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 log("[dsh-app] chroot launch failed (exit $code${source.startupError?.let { ": $it" } ?: ""}); starting again with compatible launch", "system")
                 error = null
                 setPhase(Phase.STARTING)
-                restartNow("with compatible launch")
+                scheduleRestart("with compatible launch")
                 return
             }
             val tail = synchronized(runTail) { runTail.toList() }
@@ -1559,7 +1580,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 // A startup deadline already published its card and STOPPING: this retry replaces both.
                 error = null
                 setPhase(Phase.STARTING)
-                restartNow("with compatible launch")
+                scheduleRestart("with compatible launch")
                 return
             }
             val startupError = source.startupError
@@ -1584,7 +1605,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 // no strike. A new runtime, or the user turning Direct on again, gives it another try.
                 prefs.edit().putString(K_DIRECT_FAILED, manifest.runtimeVersion).apply()
                 log("[dsh-app] direct launch failed (${f.summary}); starting again with compatible launch", "system")
-                restartNow("with compatible launch")
+                scheduleRestart("with compatible launch")
                 return
             }
             if (!runSafe) f = f.copy(
@@ -1600,19 +1621,12 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 expected = expected || stopGen >= runGen,
             )
             if (!outcome.restartSafe && delay != null && DshService.isRunning) {
-                // Killed from outside after a good run (memory pressure, a phantom-process sweep): try again.
+                // Exit alone cannot distinguish a system kill from a wrapper exiting on its own.
                 autoRestarts.removeAll { now - it >= 600_000L }
                 autoRestarts.addLast(now)
-                val gen = runGen
-                setPhase(Phase.STARTING)
-                log("[dsh-app] killed from outside; restarting in ${delay / 1000}s", "system")
-                main.postDelayed({
-                    synchronized(this) {
-                        if (gen == runGen && stopGen < gen && phase == Phase.STARTING && process == null && DshService.isRunning) {
-                            startProcess()
-                        }
-                    }
-                }, delay)
+                val reason = f.summary ?: "unexpected exit"
+                log("[dsh-app] $reason (code=$code, up=${f.upSeconds}s); restarting in ${delay / 1000}s", "system")
+                scheduleRestart("after unexpected exit", delay)
                 return
             }
             recordFailure(f, tail)
@@ -1624,7 +1638,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             if (outcome.restartSafe) {
                 log("[dsh-app] restarting in safe mode", "system")
                 outcome.notice?.let { notice(it) }
-                restartNow("in safe mode")
+                scheduleRestart("in safe mode")
             } else {
                 setPhase(Phase.ERROR)
                 DshService.postStoppedAlert(app)
@@ -1635,23 +1649,29 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         }
     }
 
-    /** Starts again right away; [startProcess] picks the mode. [how] names it if that fails. */
-    private fun restartNow(how: String) {
+    /** The service can disappear during backoff. Re-enter through START in that case. */
+    private fun scheduleRestart(how: String, delay: Long = 0L) {
         val gen = runGen
-        main.post {
-            if (gen != runGen || stopGen >= gen) return@post
-            if (DshService.isRunning) {
-                startProcess()
-            } else {
-                phase = Phase.INSTALLED
-                try {
-                    start(pendingEnv, pendingPhoneStorage)
-                } catch (e: Exception) {
-                    log("[dsh-app] could not restart $how: ${e.message}", "system")
-                    setPhase(Phase.ERROR)
+        if (phase != Phase.STARTING) setPhase(Phase.STARTING)
+        main.postDelayed({
+            synchronized(this) {
+                if (phase != Phase.STARTING || process != null || gen != runGen || stopGen >= gen) return@postDelayed
+                when (serviceRecovery.retryTarget(DshService.isRunning)) {
+                    RuntimeServiceRecovery.Retry.NONE -> return@postDelayed
+                    RuntimeServiceRecovery.Retry.PROCESS -> startProcess()
+                    RuntimeServiceRecovery.Retry.SERVICE -> {
+                        phase = Phase.INSTALLED
+                        try {
+                            start(pendingEnv, pendingPhoneStorage)
+                        } catch (e: Exception) {
+                            error = "could not restart $how: ${e.message}"
+                            log("[dsh-app] $error", "system")
+                            setPhase(Phase.ERROR)
+                        }
+                    }
                 }
             }
-        }
+        }, delay)
     }
 
     private fun log(line: String, stream: String, storageLine: String = line) = runtimeLogs.accept(line, stream, storageLine)

@@ -30,11 +30,14 @@ class _Bridge extends RuntimeBridge {
   Stream<RuntimeEvent> get events => const Stream.empty();
   @override
   Future<List<String>> logs({int lines = 500}) async => const [];
+  @override
+  Future<List<String>> failureLog() async => const ['ERR_IOS_HOST_HEAP_LIMIT'];
 }
 
 class _Diagnostics extends DiagnosticsChannel {
+  NativeDiagnostics facts = const NativeDiagnostics();
   @override
-  Future<NativeDiagnostics> info() async => const NativeDiagnostics();
+  Future<NativeDiagnostics> info() async => facts;
   @override
   Future<List<String>> engineLog({int maxBytes = 512 * 1024}) async => const [];
 }
@@ -51,17 +54,19 @@ void main() {
   const channel = MethodChannel('dsh/phone');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late ProviderContainer container;
+  late _Diagnostics diagnostics;
   final calls = <String>[];
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     calls.clear();
+    diagnostics = _Diagnostics();
     container = ProviderContainer(
       overrides: [
         localRuntimeProvider.overrideWith(_Runtime.new),
         settingsProvider.overrideWith(_Settings.new),
         runtimeBridgeProvider.overrideWithValue(_Bridge()),
-        diagnosticsChannelProvider.overrideWithValue(_Diagnostics()),
+        diagnosticsChannelProvider.overrideWithValue(diagnostics),
         voiceSettingsProvider.overrideWith(_Voice.new),
       ],
     );
@@ -78,6 +83,31 @@ void main() {
     final file = readZip(DiagnosticsBundle.build(snapshot)).singleWhere((e) => e.name == 'summary.json');
     return jsonDecode(utf8.decode(file.data)) as Map;
   }
+
+  test('iOS background settings and active grants are separate facts', () async {
+    diagnostics.facts = const NativeDiagnostics(device: {'platform': 'ios'});
+    const runtime = MethodChannel('dsh/runtime');
+    addTearDown(() => messenger.setMockMethodCallHandler(runtime, null));
+    messenger.setMockMethodCallHandler(runtime, (call) async {
+      expect(call.method, 'backgroundProtection');
+      return {
+        'supported': true,
+        'audioEnabled': true,
+        'audioActive': false,
+        'locationEnabled': true,
+        'locationActive': true,
+      };
+    });
+    final snapshot = await collect();
+    expect(summary(snapshot)['performance']['iosBackgroundProtection'], {
+      'audioEnabled': true,
+      'audioActive': false,
+      'locationEnabled': true,
+      'locationActive': true,
+    });
+    expect(diagnosticsMarkdown(snapshot), contains('audioEnabled=true audioActive=false'));
+    expect(diagnosticsMarkdown(snapshot), contains('ERR_IOS_HOST_HEAP_LIMIT'));
+  });
 
   for (final connected in [false, true]) {
     test('exports fresh configured accessibility with connected=$connected', () async {
@@ -97,6 +127,7 @@ void main() {
         };
       });
       final snapshot = await collect();
+      expect(snapshot.failureLog, isEmpty);
       expect(summary(snapshot)['phone'], {
         'available': true,
         'enabled': true,
