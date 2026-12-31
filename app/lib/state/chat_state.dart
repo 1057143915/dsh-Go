@@ -767,19 +767,21 @@ class ChatController extends Notifier<ChatState> {
   /// stays false, so send/retry/approval/stop remain disabled until the
   /// real snapshot replaces the transcript.
   void _startCachedTranscript(HostRef host, Object owner) {
+    unawaited(_loadCachedTranscript(host, owner));
+  }
+
+  Future<void> _loadCachedTranscript(HostRef host, Object owner) async {
     final key = '${host.kind.name}.${host.id}';
-    unawaited(() async {
-      final cache = _cache;
-      if (cache == null) return;
-      final cached = await cache.read(key, _cacheKey);
-      if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized ||
-          _transcript.cursor >= 0 || _transcript.items.isNotEmpty) return;
-      final events = _cachedEvents(cached);
-      if (events.isEmpty) return;
-      for (final event in events) _transcript.apply(event);
-      if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized) return;
-      state = _retained(loading: false);
-    });
+    final cache = _cache;
+    if (cache == null) return;
+    final cached = await cache.read(key, _cacheKey);
+    if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized ||
+        _transcript.cursor >= 0 || _transcript.items.isNotEmpty) return;
+    final events = _cachedEvents(cached);
+    if (events.isEmpty) return;
+    for (final event in events) _transcript.apply(event);
+    if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized) return;
+    state = _retained(loading: false);
   }
 
   List<SessionLogEvent> _cachedEvents(List<AgentEvent>? cached) {
