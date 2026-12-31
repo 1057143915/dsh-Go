@@ -12,6 +12,7 @@ import '../companion/companion_state.dart';
 import '../diagnostics/app_error_log.dart';
 import '../l10n/l10n.dart';
 import '../usage/usage_stats.dart';
+import 'agent_transcript_cache.dart';
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
@@ -515,6 +516,12 @@ class ChatController extends Notifier<ChatState> {
   StreamSubscription<DshConnectionState>? _states;
   Timer? _flush;
   Timer? _stopTimeout;
+  AgentTranscriptCache? _cache;
+  String _cacheHost = '';
+  Object? _cacheOwner;
+  Timer? _cacheSave;
+
+  String get _cacheKey => 'dsh:$sessionId';
   _ChatOperation? _stoppingOperation;
   bool _dirty = false;
   ModelSelection? _model;
@@ -632,6 +639,9 @@ class ChatController extends Notifier<ChatState> {
     // rebuild may reuse this Notifier for an identically named session there.
     // Reconnecting to the same Host keeps the existing conversation consent.
     final host = ref.watch(activeHostProvider);
+    _cache = ref.read(agentTranscriptCacheProvider);
+    _cacheHost = '${host.kind.name}.${host.id}';
+    final cacheOwner = _cacheOwner = Object();
     if (_approvalHost != host) {
       // These requests belong to the previous Host, even if the new Host has
       // the same session id. A new watch replays its own mux's pending requests.
@@ -688,6 +698,8 @@ class ChatController extends Notifier<ChatState> {
       _flush?.cancel();
       _flush = null;
       _stopTimeout?.cancel();
+      _cacheSave?.cancel();
+      _cacheSave = null;
       _awayTimer?.cancel();
       unawaited(_sub?.cancel());
       unawaited(_states?.cancel());
@@ -696,6 +708,7 @@ class ChatController extends Notifier<ChatState> {
     // error. What was loaded stays until a new snapshot replaces it.
     _compaction = null;
     _commands.removeWhere((_, command) => command is CompactNotice);
+    _startCachedTranscript(host, cacheOwner);
     if (client == null) return _retained(loading: false);
     if (client.carrier case final RemoteTunnelCarrier carrier) {
       _compaction = _RemoteCompaction(ref, carrier, sessionId, (notice) {
@@ -747,6 +760,82 @@ class ChatController extends Notifier<ChatState> {
       }
     });
     return _retained(loading: _transcript.items.isEmpty);
+  }
+
+  /// Shows the last settled part of this conversation while the Host's
+  /// snapshot is still on its way. It is a display only: [_synchronized]
+  /// stays false, so send/retry/approval/stop remain disabled until the
+  /// real snapshot replaces the transcript.
+  void _startCachedTranscript(HostRef host, Object owner) {
+    final key = '${host.kind.name}.${host.id}';
+    unawaited(() async {
+      final cache = _cache;
+      if (cache == null) return;
+      final cached = await cache.read(key, _cacheKey);
+      if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized ||
+          _transcript.cursor >= 0 || _transcript.items.isNotEmpty) return;
+      final events = _cachedEvents(cached);
+      if (events.isEmpty) return;
+      for (final event in events) _transcript.apply(event);
+      if (!ref.mounted || !identical(owner, _cacheOwner) || _synchronized) return;
+      state = _retained(loading: false);
+    });
+  }
+
+  List<SessionLogEvent> _cachedEvents(List<AgentEvent>? cached) {
+    if (cached == null || cached.isEmpty) return const [];
+    var end = cached.length - 1;
+    while (end >= 0 && cached[end]['type'] != 'turn/end') end--;
+    if (end < 0) return const [];
+    final out = <SessionLogEvent>[];
+    for (final map in cached.sublist(0, end + 1)) {
+      final event = SessionLogEvent.fromJson(map);
+      if (event.seq >= 0) out.add(event);
+    }
+    return out;
+  }
+
+  AgentEvent _cacheEvent(SessionLogEvent event) {
+    final map = <String, Object?>{
+      'seq': event.seq,
+      'time': event.time.millisecondsSinceEpoch,
+      'type': event.type,
+      'data': event.data,
+    };
+    if (event is ToolResultEvent) {
+      if (event.callSeq != null) map['sourceEventSeqs'] = [event.callSeq];
+      if (event.isSurfaceReplacement) map['surfaceOp'] = {'op': 'replace'};
+    }
+    return map;
+  }
+
+  List<AgentEvent> _cacheSnapshotEvents() {
+    final tail = <AgentEvent>[];
+    final newest = _transcript.newestSeq;
+    if (newest != null) {
+      for (final event in _transcript.eventsFrom(max(0, newest - 1200))) {
+        tail.add(_cacheEvent(event));
+        if (tail.length > 600) tail.removeAt(0);
+      }
+    }
+    var end = tail.length - 1;
+    while (end >= 0 && tail[end]['type'] != 'turn/end') end--;
+    if (end < 0) return const [];
+    return tail.sublist(0, end + 1);
+  }
+
+  void _scheduleCacheSave() {
+    final cache = _cache;
+    if (cache == null) return;
+    final host = _cacheHost;
+    final key = _cacheKey;
+    _cacheSave?.cancel();
+    _cacheSave = Timer(const Duration(milliseconds: 800), () {
+      _cacheSave = null;
+      if (!ref.mounted || host != _cacheHost) return;
+      final events = _cacheSnapshotEvents();
+      if (events.isNotEmpty) cache.write(host, key, events);
+    });
   }
 
   /// How long the app may be out of sight before a running conversation on a
@@ -960,6 +1049,7 @@ class ChatController extends Notifier<ChatState> {
             final before = reconcile ? _inboxIds() : const <String>{};
             if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
             final changed = _transcript.apply(event);
+            if (event is SessionSnapshotEvent || event is TurnEndedEvent) _scheduleCacheSave();
             if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
             if (reconcile) {
               final removed = before.difference(_inboxIds());
@@ -1029,6 +1119,7 @@ class ChatController extends Notifier<ChatState> {
             if (!_syncReady.isCompleted) _syncReady.complete(false);
             // Deleted elsewhere: back to a new chat, nothing to report.
             if (e is DshRemoteException && e.code == 'session/not-found') {
+              _cache?.drop(_cacheHost, _cacheKey);
               if (ref.read(currentSessionProvider) == sessionId) {
                 ref.read(currentSessionProvider.notifier).select(null);
               }
